@@ -1,3 +1,4 @@
 fn main() {
-    tauri_build::build()
+    slint_build::compile("ui/app.slint").expect("Slint UI compilation failed");
+    tauri_build::build();
 }
