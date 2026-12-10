@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import type { ExtensionEntry } from "../api";
+import { api, friendlyError } from "../api";
+import { t } from "../i18n";
+import Icon from "../components/Icon.vue";
+import ToggleSwitch from "../components/ToggleSwitch.vue";
+
+const emit = defineEmits<{ notify: [text: string, error?: boolean] }>();
+
+const extensions = ref<ExtensionEntry[]>([]);
+const loading = ref(true);
+const error = ref("");
+const search = ref("");
+const browserFilter = ref("all");
+const busy = ref<Set<string>>(new Set());
+
+onMounted(load);
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    extensions.value = await api.listExtensions();
+  } catch (cause) {
+    error.value = friendlyError(cause);
+  } finally {
+    loading.value = false;
+  }
+}
+
+const browsers = computed(() => {
+  return Array.from(new Set(extensions.value.map((extension) => extension.browser))).sort();
+});
+
+const filtered = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return extensions.value.filter((extension) => {
+    if (browserFilter.value !== "all" && extension.browser !== browserFilter.value) return false;
+    if (!query) return true;
+    return [extension.name, extension.description, extension.profile, extension.browser]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .includes(query);
+  });
+});
+
+async function toggle(extension: ExtensionEntry) {
+  const next = !extension.enabled;
+  busy.value = new Set(busy.value).add(extension.id);
+  try {
+    await api.setExtension(extension.id, next);
+    extension.enabled = next;
+  } catch (cause) {
+    emit("notify", `${t("extensions.toggleError")}: ${friendlyError(cause)}`, true);
+  } finally {
+    const set = new Set(busy.value);
+    set.delete(extension.id);
+    busy.value = set;
+  }
+}
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <div class="search-box">
+        <Icon name="search" />
+        <input v-model="search" type="search" :placeholder="t('common.searchPlaceholder')" />
+      </div>
+      <div class="chips">
+        <button class="chip" :class="{ active: browserFilter === 'all' }" @click="browserFilter = 'all'">
+          {{ t("common.all") }}
+        </button>
+        <button
+          v-for="browser in browsers"
+          :key="browser"
+          class="chip"
+          :class="{ active: browserFilter === browser }"
+          @click="browserFilter = browser"
+        >
+          {{ browser }}
+        </button>
+      </div>
+      <div class="grow" />
+      <button class="btn" :disabled="loading" @click="load">
+        <Icon name="refresh" /> {{ t("common.refresh") }}
+      </button>
+    </div>
+
+    <div class="banner info" style="margin-bottom: 12px">
+      <Icon name="info" />
+      <span>{{ t("extensions.closeBrowser") }}</span>
+    </div>
+
+    <div v-if="error" class="banner" style="margin-bottom: 12px">
+      <Icon name="warning" />
+      <span>{{ error }}</span>
+    </div>
+
+    <div v-if="loading" class="list">
+      <div v-for="index in 6" :key="index" class="skeleton" />
+    </div>
+
+    <div v-else-if="!filtered.length" class="empty">
+      <div class="empty-icon"><Icon name="extensions" /></div>
+      <div class="empty-title">{{ t("common.empty") }}</div>
+      <div class="empty-text">{{ t("extensions.subtitle") }}</div>
+    </div>
+
+    <div v-else class="list">
+      <div v-for="extension in filtered" :key="extension.id" class="row">
+        <div class="app-icon fallback" style="font-size: 12px">
+          <Icon name="extensions" />
+        </div>
+        <div class="row-main">
+          <div class="row-title">{{ extension.name }}</div>
+          <div class="row-sub">
+            {{ extension.description || extension.path }}
+          </div>
+        </div>
+        <div class="row-meta">
+          <span class="badge accent">{{ extension.browser }}</span>
+          <span class="badge outline">{{ extension.profile }}</span>
+          <div class="meta-col">{{ extension.version || "" }}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn ghost icon" :title="t('common.openFolder')" @click="api.openInExplorer(extension.path)">
+            <Icon name="folder" />
+          </button>
+          <ToggleSwitch
+            :model-value="extension.enabled"
+            :disabled="busy.has(extension.id)"
+            :label="extension.name"
+            @update:model-value="toggle(extension)"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

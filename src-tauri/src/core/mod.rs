@@ -1,0 +1,12 @@
+pub mod commands;
+pub mod icons;
+pub mod inventory;
+pub mod junk;
+pub mod models;
+pub mod paths;
+pub mod quarantine;
+pub mod safety;
+pub mod settings;
+pub mod startup;
+pub mod uninstall;
+pub mod util;

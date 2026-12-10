@@ -1,0 +1,670 @@
+use crate::core::models::{AppEntry, Confidence, JunkItem, JunkKind};
+use crate::core::safety;
+use crate::core::util::{dir_size, normalize_for_compare, short_hash};
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawService {
+    name: String,
+    display_name: Option<String>,
+    path_name: Option<String>,
+    start_mode: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawTask {
+    task_name: String,
+    task_path: Option<String>,
+    actions: Option<String>,
+}
+
+struct Scanner<'a> {
+    app: &'a AppEntry,
+    all_apps: &'a [AppEntry],
+    items: Vec<JunkItem>,
+    seen: HashSet<String>,
+}
+
+impl<'a> Scanner<'a> {
+    fn new(app: &'a AppEntry, all_apps: &'a [AppEntry]) -> Self {
+        Self {
+            app,
+            all_apps,
+            items: Vec::new(),
+            seen: HashSet::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        kind: JunkKind,
+        path: String,
+        display_name: String,
+        size_bytes: Option<u64>,
+        evidence: &str,
+        confidence: Confidence,
+        reason: &str,
+    ) {
+        if path.trim().is_empty() {
+            return;
+        }
+        let key = format!("{kind:?}:{}", path.to_ascii_lowercase());
+        if !self.seen.insert(key) {
+            return;
+        }
+
+        let protected = match kind {
+            JunkKind::File | JunkKind::Dir => {
+                safety::check_removable(Path::new(&path), self.all_apps, &self.app.id).is_err()
+            }
+            JunkKind::RegKey | JunkKind::RegValue => {
+                safety::check_registry_removable(&path).is_err()
+            }
+            JunkKind::Shortcut => !is_safe_shortcut(Path::new(&path)),
+            _ => false,
+        };
+        if protected {
+            return;
+        }
+
+        self.items.push(JunkItem {
+            id: format!("junk:{}", short_hash(&format!("{}|{}|{}", self.app.id, kind as u8, path))),
+            kind,
+            path,
+            display_name,
+            size_bytes,
+            evidence: evidence.to_string(),
+            confidence,
+            selected: confidence == Confidence::High,
+            protected: false,
+            reason: reason.to_string(),
+        });
+    }
+}
+
+fn is_safe_shortcut(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .map(|v| v.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if extension != "lnk" {
+        return false;
+    }
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    let _ = name;
+    let normalized = normalize_for_compare(path);
+    let start_roots = [
+        crate::core::safety::roaming_app_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs")),
+        crate::core::safety::program_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs")),
+        dirs::desktop_dir(),
+        crate::core::safety::env_path("PUBLIC").map(|p| p.join("Desktop")),
+    ];
+    start_roots
+        .into_iter()
+        .flatten()
+        .any(|root| normalized.starts_with(&normalize_for_compare(&root)))
+}
+
+fn shortcut_contains(path: &Path, needle: &str) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let encoded: Vec<u8> = needle
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    if encoded.is_empty() || bytes.len() < encoded.len() {
+        return false;
+    }
+    bytes.windows(encoded.len()).any(|window| window == encoded)
+}
+
+fn name_tokens(app: &AppEntry) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let raw = app
+        .name
+        .split([' ', '-', '_', '(', ')', '[', ']', ',', '.'])
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| v.len() >= 4)
+        .filter(|v| {
+            !matches!(
+                v.as_str(),
+                "setup" | "free" | "pro" | "plus" | "version" | "update" | "system" | "microsoft"
+            )
+        });
+    for token in raw {
+        if !tokens.contains(&token) {
+            tokens.push(token);
+        }
+    }
+    tokens
+}
+
+fn publisher_tokens(app: &AppEntry) -> Vec<String> {
+    let Some(publisher) = app.publisher.as_deref() else {
+        return Vec::new();
+    };
+    let cleaned = publisher
+        .replace("Inc.", "")
+        .replace("Inc", "")
+        .replace("LLC", "")
+        .replace("Ltd.", "")
+        .replace("Ltd", "")
+        .replace("Corporation", "")
+        .replace("Corp.", "")
+        .trim()
+        .to_string();
+    let mut result = Vec::new();
+    for part in cleaned.split([' ', ',', '.']) {
+        let part = part.trim().to_ascii_lowercase();
+        if part.len() >= 4
+            && !matches!(
+                part.as_str(),
+                "microsoft"
+                    | "google"
+                    | "apple"
+                    | "publisher"
+                    | "software"
+                    | "systems"
+                    | "technologies"
+                    | "technology"
+                    | "studio"
+                    | "studios"
+                    | "labs"
+                    | "limited"
+                    | "company"
+            )
+        {
+            result.push(part);
+        }
+    }
+    if !cleaned.trim().is_empty() {
+        result.push(cleaned.trim().to_ascii_lowercase());
+    }
+    result
+}
+
+fn compact(value: &str) -> String {
+    value
+        .chars()
+        .filter(|value| value.is_alphanumeric())
+        .flat_map(|value| value.to_lowercase())
+        .collect()
+}
+
+fn name_patterns(app: &AppEntry) -> Vec<String> {
+    let mut patterns = name_tokens(app);
+    let generic = [
+        "app",
+        "application",
+        "agent",
+        "client",
+        "tool",
+        "tools",
+        "pro",
+        "free",
+        "setup",
+        "desktop",
+        "suite",
+        "software",
+        "helper",
+        "service",
+    ];
+    let mut words: Vec<String> = app
+        .name
+        .split(|value: char| !value.is_alphanumeric())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect();
+    while words
+        .last()
+        .map(|value| generic.contains(&value.as_str()))
+        .unwrap_or(false)
+        && words.len() > 1
+    {
+        words.pop();
+    }
+    let joined = words.join("");
+    if joined.len() >= 5 && !patterns.contains(&joined) {
+        patterns.push(joined);
+    }
+    let full = compact(&app.name);
+    if full.len() >= 5 && !patterns.contains(&full) {
+        patterns.push(full);
+    }
+    patterns
+}
+
+fn publisher_patterns(app: &AppEntry) -> Vec<String> {
+    let mut patterns = publisher_tokens(app);
+    let full = compact(app.publisher.as_deref().unwrap_or(""));
+    if full.len() >= 5 && !patterns.contains(&full) {
+        patterns.push(full);
+    }
+    patterns
+}
+
+fn matches_pattern(candidate: &str, patterns: &[String]) -> bool {
+    let candidate = compact(candidate);
+    if candidate.len() < 4 {
+        return false;
+    }
+    patterns.iter().any(|pattern| {
+        if pattern.len() < 4 {
+            return false;
+        }
+        candidate == *pattern
+            || (pattern.len() >= 6 && candidate.contains(pattern))
+            || (candidate.len() >= 6 && pattern.contains(&candidate))
+    })
+}
+
+fn scan_install_location(scanner: &mut Scanner) {
+    let Some(location) = scanner.app.install_location.as_deref() else {
+        return;
+    };
+    let path = PathBuf::from(location);
+    if !path.exists() {
+        return;
+    }
+    let size = dir_size(&path);
+    scanner.add(
+        JunkKind::Dir,
+        path.to_string_lossy().to_string(),
+        scanner.app.name.clone(),
+        Some(size),
+        "install_location",
+        Confidence::High,
+        "The application's registered install folder",
+    );
+}
+
+fn scan_shortcuts(scanner: &mut Scanner) {
+    let Some(location) = scanner.app.install_location.as_deref() else {
+        return;
+    };
+    let roots = [
+        crate::core::safety::roaming_app_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs")),
+        crate::core::safety::program_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs")),
+        dirs::desktop_dir(),
+        crate::core::safety::env_path("PUBLIC").map(|p| p.join("Desktop")),
+    ];
+    for root in roots.into_iter().flatten() {
+        if !root.exists() {
+            continue;
+        }
+        for entry in walkdir::WalkDir::new(&root).max_depth(4).into_iter().flatten() {
+            let path = entry.path();
+            if path.extension().map(|v| v.eq_ignore_ascii_case("lnk")) != Some(true) {
+                continue;
+            }
+            if !shortcut_contains(path, location)
+                && !name_tokens(scanner.app)
+                    .iter()
+                    .any(|token| path.to_string_lossy().to_ascii_lowercase().contains(token))
+            {
+                continue;
+            }
+            scanner.add(
+                JunkKind::Shortcut,
+                path.to_string_lossy().to_string(),
+                path.file_name()
+                    .map(|v| v.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_string_lossy().to_string()),
+                None,
+                "shortcut_target",
+                Confidence::High,
+                "A shortcut that points into the install folder",
+            );
+        }
+    }
+}
+
+fn scan_registry(scanner: &mut Scanner) {
+    let product_tokens = name_patterns(scanner.app);
+    let publisher_tokens = publisher_patterns(scanner.app);
+    if product_tokens.is_empty() && publisher_tokens.is_empty() {
+        return;
+    }
+
+    let roots: [(winreg::HKEY, &str, u32); 3] = [
+        (
+            winreg::enums::HKEY_CURRENT_USER,
+            "HKCU\\Software",
+            winreg::enums::KEY_READ,
+        ),
+        (
+            winreg::enums::HKEY_LOCAL_MACHINE,
+            "HKLM\\SOFTWARE",
+            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
+        ),
+        (
+            winreg::enums::HKEY_LOCAL_MACHINE,
+            "HKLM\\SOFTWARE\\WOW6432Node",
+            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
+        ),
+    ];
+
+    for (hive, label, flags) in roots {
+        let sub = label
+            .split_once("\\")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        let Ok(root) = winreg::RegKey::predef(hive).open_subkey_with_flags(sub, flags) else {
+            continue;
+        };
+        for key in root.enum_keys().flatten() {
+            let product_match = matches_pattern(&key, &product_tokens);
+            let publisher_match = matches_pattern(&key, &publisher_tokens);
+            if !product_match && !publisher_match {
+                continue;
+            }
+            // Publisher-only matches are shared by other products; only keep
+            // them when this publisher has a single installed application.
+            if publisher_match && !product_match {
+                let same_publisher = scanner
+                    .all_apps
+                    .iter()
+                    .filter(|app| {
+                        app.id != scanner.app.id
+                            && app
+                                .publisher
+                                .as_deref()
+                                .map(|p| {
+                                    publisher_tokens
+                                        .iter()
+                                        .any(|token| p.to_ascii_lowercase().contains(token))
+                                })
+                                .unwrap_or(false)
+                    })
+                    .count();
+                if same_publisher > 0 {
+                    continue;
+                }
+            }
+            let path = format!("{label}\\{key}");
+            scanner.add(
+                JunkKind::RegKey,
+                path.clone(),
+                format!("{label}\\{key}"),
+                None,
+                if product_match {
+                    "registry_product"
+                } else {
+                    "registry_publisher"
+                },
+                Confidence::Medium,
+                "A software registry key that matches the product or publisher",
+            );
+        }
+    }
+}
+
+fn scan_startup(scanner: &mut Scanner) {
+    let location = scanner
+        .app
+        .install_location
+        .as_deref()
+        .map(|value| value.to_ascii_lowercase());
+    let patterns = name_patterns(scanner.app);
+    if patterns.is_empty() && location.is_none() {
+        return;
+    }
+
+    let roots: [(winreg::HKEY, &str, &str, u32); 3] = [
+        (
+            winreg::enums::HKEY_CURRENT_USER,
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion",
+            winreg::enums::KEY_READ,
+        ),
+        (
+            winreg::enums::HKEY_LOCAL_MACHINE,
+            "HKLM",
+            r"Software\Microsoft\Windows\CurrentVersion",
+            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
+        ),
+        (
+            winreg::enums::HKEY_LOCAL_MACHINE,
+            "HKLM",
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion",
+            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
+        ),
+    ];
+
+    for (hive, label, base, flags) in roots {
+        for sub in ["Run", "RunOnce"] {
+            let path = format!("{base}\\{sub}");
+            let Ok(key) = winreg::RegKey::predef(hive).open_subkey_with_flags(&path, flags) else {
+                continue;
+            };
+            for (name, _) in key.enum_values().flatten() {
+                let Ok(command) = key.get_value::<String, _>(&name) else {
+                    continue;
+                };
+                let location_match = location
+                    .as_deref()
+                    .map(|location| command.to_ascii_lowercase().contains(location))
+                    .unwrap_or(false);
+                if !location_match && !matches_pattern(&name, &patterns) {
+                    continue;
+                }
+                scanner.add(
+                    JunkKind::RegValue,
+                    format!("{label}\\{path}\\{name}"),
+                    name.clone(),
+                    None,
+                    "startup_value",
+                    Confidence::Medium,
+                    "A startup entry that points at this application",
+                );
+            }
+        }
+    }
+}
+
+fn scan_services(scanner: &mut Scanner) {
+    let Some(location) = scanner.app.install_location.as_deref() else {
+        return;
+    };
+    let script = r#"@(Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName,StartMode) | ConvertTo-Json -Compress"#;
+    let Ok(services) = crate::core::util::powershell_json::<Vec<RawService>>(script) else {
+        return;
+    };
+    for service in services {
+        let Some(path_name) = service.path_name.as_deref() else {
+            continue;
+        };
+        if !path_name.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+            continue;
+        }
+        scanner.add(
+            JunkKind::Service,
+            service.name.clone(),
+            service.display_name.unwrap_or(service.name),
+            None,
+            "service_path",
+            Confidence::High,
+            "A Windows service whose binary lives in the install folder",
+        );
+        let _ = service.start_mode;
+    }
+}
+
+fn scan_tasks(scanner: &mut Scanner) {
+    let Some(location) = scanner.app.install_location.as_deref() else {
+        return;
+    };
+    let script = r#"@(Get-ScheduledTask | ForEach-Object { [pscustomobject]@{ TaskName=$_.TaskName; TaskPath=$_.TaskPath; Actions=($_.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | ' } }) | ConvertTo-Json -Compress"#;
+    let Ok(tasks) = crate::core::util::powershell_json::<Vec<RawTask>>(script) else {
+        return;
+    };
+    for task in tasks {
+        let Some(actions) = task.actions.as_deref() else {
+            continue;
+        };
+        if !actions.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+            continue;
+        }
+        let path = format!("{}{}", task.task_path.unwrap_or_default(), task.task_name);
+        scanner.add(
+            JunkKind::Task,
+            path.clone(),
+            path,
+            None,
+            "scheduled_task",
+            Confidence::High,
+            "A scheduled task that runs a program from the install folder",
+        );
+    }
+}
+
+fn scan_prefetch(scanner: &mut Scanner) {
+    let Some(win) = crate::core::safety::windows_dir() else {
+        return;
+    };
+    let prefetch = win.join("Prefetch");
+    if !prefetch.exists() {
+        return;
+    }
+    let tokens = name_tokens(scanner.app);
+    if tokens.is_empty() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(prefetch) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".pf") {
+            continue;
+        }
+        if !tokens.iter().any(|token| lower.contains(token)) {
+            continue;
+        }
+        scanner.add(
+            JunkKind::Prefetch,
+            entry.path().to_string_lossy().to_string(),
+            name,
+            None,
+            "prefetch",
+            Confidence::Low,
+            "A prefetch file that matches the application name",
+        );
+    }
+}
+
+fn scan_data_folders(scanner: &mut Scanner) {
+    let mut candidates = Vec::new();
+    if let Some(pd) = crate::core::safety::program_data() {
+        candidates.push(pd);
+    }
+    if let Some(local) = crate::core::safety::local_app_data() {
+        candidates.push(local.clone());
+        if let Some(family) = scanner.app.package_family_name.as_deref() {
+            let package_data = local.join("Packages").join(family);
+            if package_data.exists() {
+                candidates.push(package_data);
+            }
+        }
+    }
+    if let Some(roaming) = crate::core::safety::roaming_app_data() {
+        candidates.push(roaming);
+    }
+
+    let mut names = name_patterns(scanner.app);
+    let publisher = compact(scanner.app.publisher.as_deref().unwrap_or(""));
+    if publisher.len() >= 6 {
+        names.push(publisher);
+    }
+    if names.is_empty() {
+        return;
+    }
+
+    for root in candidates {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !matches_pattern(&name, &names) {
+                continue;
+            }
+            let size = dir_size(&entry.path());
+            scanner.add(
+                JunkKind::Dir,
+                entry.path().to_string_lossy().to_string(),
+                name,
+                Some(size),
+                "data_folder",
+                Confidence::Medium,
+                "A data folder whose name matches the product or publisher",
+            );
+        }
+    }
+}
+
+fn scan_appcompat(scanner: &mut Scanner) {
+    let Some(location) = scanner.app.install_location.as_deref() else {
+        return;
+    };
+    let path = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+    let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey_with_flags(path, winreg::enums::KEY_READ)
+    else {
+        return;
+    };
+    for (name, _) in key.enum_values().flatten() {
+        if !name.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+            continue;
+        }
+        scanner.add(
+            JunkKind::RegValue,
+            format!("HKCU\\{path}\\{name}"),
+            name.clone(),
+            None,
+            "appcompat",
+            Confidence::Low,
+            "An AppCompat compatibility flag for a file in the install folder",
+        );
+    }
+}
+
+pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
+    let mut scanner = Scanner::new(app, all_apps);
+    scan_install_location(&mut scanner);
+    scan_shortcuts(&mut scanner);
+    scan_registry(&mut scanner);
+    scan_startup(&mut scanner);
+    scan_services(&mut scanner);
+    scan_tasks(&mut scanner);
+    scan_prefetch(&mut scanner);
+    scan_data_folders(&mut scanner);
+    scan_appcompat(&mut scanner);
+
+    scanner.items.sort_by(|a, b| {
+        let rank = |value: Confidence| match value {
+            Confidence::High => 0,
+            Confidence::Medium => 1,
+            Confidence::Low => 2,
+        };
+        rank(a.confidence)
+            .cmp(&rank(b.confidence))
+            .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
+    });
+    scanner.items
+}

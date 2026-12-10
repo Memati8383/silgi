@@ -1,0 +1,286 @@
+use crate::core::models::{StartupEntry, StartupKind};
+use crate::core::paths;
+use crate::core::util::short_hash;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use winreg::enums::*;
+use winreg::RegKey;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct DisabledStartup {
+    id: String,
+    key: String,
+    name: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawService {
+    name: String,
+    display_name: Option<String>,
+    path_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawTask {
+    task_name: String,
+    task_path: Option<String>,
+    state: Option<String>,
+}
+
+fn read_disabled() -> Vec<DisabledStartup> {
+    std::fs::read_to_string(paths::disabled_startup_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_disabled(items: &[DisabledStartup]) -> Result<()> {
+    std::fs::write(
+        paths::disabled_startup_path(),
+        serde_json::to_string_pretty(items)?,
+    )?;
+    Ok(())
+}
+
+fn open_registry(key: &str) -> Option<RegKey> {
+    let (hive, rest) = key.split_once('\\')?;
+    let root = match hive {
+        "HKCU" => RegKey::predef(HKEY_CURRENT_USER),
+        "HKLM" => RegKey::predef(HKEY_LOCAL_MACHINE),
+        _ => return None,
+    };
+    root.open_subkey_with_flags(rest, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY)
+        .ok()
+}
+
+fn read_run_key(key: &str, location: &str, disabled: &[DisabledStartup], out: &mut Vec<StartupEntry>) {
+    let Some(root) = open_registry(key) else {
+        return;
+    };
+    for (name, _) in root.enum_values().flatten() {
+        let Ok(value) = root.get_value::<String, _>(&name) else {
+            continue;
+        };
+        if value.trim().is_empty() {
+            continue;
+        }
+        let id = format!("startup:reg:{key}#{name}");
+        let enabled = !disabled.iter().any(|item| item.id == id);
+        out.push(StartupEntry {
+            id,
+            name: name.clone(),
+            command: value,
+            location: location.to_string(),
+            kind: StartupKind::Registry,
+            enabled,
+            can_toggle: true,
+            publisher: None,
+        });
+    }
+}
+
+fn scan_registry(out: &mut Vec<StartupEntry>, disabled: &[DisabledStartup]) {
+    let locations = [
+        (r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "HKCU Run"),
+        (r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce", "HKCU RunOnce"),
+        (r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run", "HKLM Run"),
+        (r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce", "HKLM RunOnce"),
+        (
+            r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+            "HKLM Run (32-bit)",
+        ),
+        (
+            r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+            "HKLM RunOnce (32-bit)",
+        ),
+    ];
+    for (key, label) in locations {
+        read_run_key(key, label, disabled, out);
+    }
+}
+
+fn scan_folders(out: &mut Vec<StartupEntry>) {
+    let folders = [
+        crate::core::safety::roaming_app_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+        crate::core::safety::program_data()
+            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+    ];
+    for folder in folders.into_iter().flatten() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                continue;
+            }
+            out.push(StartupEntry {
+                id: format!("startup:folder:{}", short_hash(&path.to_string_lossy())),
+                name: entry.file_name().to_string_lossy().to_string(),
+                command: path.to_string_lossy().to_string(),
+                location: folder.to_string_lossy().to_string(),
+                kind: StartupKind::Folder,
+                enabled: true,
+                can_toggle: false,
+                publisher: None,
+            });
+        }
+    }
+}
+
+fn scan_services(out: &mut Vec<StartupEntry>) {
+    let script = r#"@(Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName -notlike '*\Windows\*' } | Select-Object Name,DisplayName,PathName,StartMode) | ConvertTo-Json -Compress"#;
+    let Ok(services) = crate::core::util::powershell_json::<Vec<RawService>>(script) else {
+        return;
+    };
+    for service in services {
+        let path = service.path_name.unwrap_or_default();
+        out.push(StartupEntry {
+            id: format!("startup:service:{}", service.name),
+            name: service.display_name.unwrap_or(service.name.clone()),
+            command: path,
+            location: "Windows service".into(),
+            kind: StartupKind::Service,
+            enabled: true,
+            can_toggle: true,
+            publisher: None,
+        });
+    }
+}
+
+fn scan_tasks(out: &mut Vec<StartupEntry>) {
+    let script = r#"@(Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.TaskPath -notlike '\Windows\*' } | Select-Object TaskName,TaskPath,State) | ConvertTo-Json -Compress"#;
+    let Ok(tasks) = crate::core::util::powershell_json::<Vec<RawTask>>(script) else {
+        return;
+    };
+    for task in tasks {
+        let location = task.task_path.clone().unwrap_or_else(|| "\\".into());
+        let path = format!("{}{}", location, task.task_name);
+        let enabled = task
+            .state
+            .as_deref()
+            .map(|state| !state.eq_ignore_ascii_case("Disabled"))
+            .unwrap_or(true);
+        out.push(StartupEntry {
+            id: format!("startup:task:{path}"),
+            name: task.task_name,
+            command: path,
+            location,
+            kind: StartupKind::Task,
+            enabled,
+            can_toggle: true,
+            publisher: None,
+        });
+    }
+}
+
+pub fn list_startup() -> Vec<StartupEntry> {
+    let disabled = read_disabled();
+    let mut out = Vec::new();
+    scan_registry(&mut out, &disabled);
+    scan_folders(&mut out);
+    scan_services(&mut out);
+    scan_tasks(&mut out);
+    out.sort_by(|a, b| {
+        let rank = |kind: StartupKind| match kind {
+            StartupKind::Registry => 0,
+            StartupKind::Folder => 1,
+            StartupKind::Service => 2,
+            StartupKind::Task => 3,
+        };
+        rank(a.kind)
+            .cmp(&rank(b.kind))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    out
+}
+
+pub fn toggle_startup(id: &str, enabled: bool) -> Result<()> {
+    if let Some(rest) = id.strip_prefix("startup:reg:") {
+        let Some((key, name)) = rest.split_once('#') else {
+            anyhow::bail!("invalid startup id");
+        };
+        if enabled {
+            let mut disabled = read_disabled();
+            let Some(index) = disabled.iter().position(|item| item.id == id) else {
+                return Ok(());
+            };
+            let item = disabled.remove(index);
+            let Some(root) = open_registry(&item.key) else {
+                anyhow::bail!("startup registry key is no longer available");
+            };
+            root.set_value(&item.name, &item.value)?;
+            write_disabled(&disabled)?;
+        } else {
+            let Some(root) = open_registry(key) else {
+                anyhow::bail!("startup registry key is no longer available");
+            };
+            let value: String = root.get_value(name)?;
+            let mut disabled = read_disabled();
+            disabled.retain(|item| item.id != id);
+            disabled.push(DisabledStartup {
+                id: id.to_string(),
+                key: key.to_string(),
+                name: name.to_string(),
+                value,
+            });
+            root.delete_value(name)?;
+            write_disabled(&disabled)?;
+        }
+        return Ok(());
+    }
+
+    if let Some(name) = id.strip_prefix("startup:service:") {
+        let start = if enabled { "auto" } else { "disabled" };
+        let output = crate::core::util::run_capture(
+            "sc.exe",
+            &["config", name, "start=", start],
+        )?;
+        if output.to_ascii_lowercase().contains("error") {
+            anyhow::bail!("{output}");
+        }
+        return Ok(());
+    }
+
+    if let Some(path) = id.strip_prefix("startup:task:") {
+        let flag = if enabled { "/ENABLE" } else { "/DISABLE" };
+        let output = crate::core::util::run_capture(
+            "schtasks.exe",
+            &["/Change", "/TN", path, flag],
+        )?;
+        if output.to_ascii_lowercase().contains("error") {
+            anyhow::bail!("{output}");
+        }
+        return Ok(());
+    }
+
+    anyhow::bail!("this startup entry cannot be toggled")
+}
+
+pub fn open_folder(path: &str) {
+    let target = Path::new(path);
+    let folder = if target.is_dir() {
+        target.to_path_buf()
+    } else {
+        target.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+    };
+    let _ = crate::core::util::run_command_line(
+        &format!("explorer.exe \"{}\"", folder.to_string_lossy()),
+        None,
+        false,
+        std::time::Duration::from_secs(5),
+    );
+}
+
+#[allow(dead_code)]
+fn exe_from_command(command: &str) -> Option<PathBuf> {
+    let trimmed = command.trim().trim_matches('"');
+    let first = trimmed.split('"').next().unwrap_or(trimmed);
+    let path = PathBuf::from(first);
+    path.exists().then_some(path)
+}
