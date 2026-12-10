@@ -110,6 +110,7 @@ pub fn run() {
             uninstall_update,
             list_extensions,
             set_extension,
+            remove_extension,
             list_packages,
             uninstall_package,
             list_history,

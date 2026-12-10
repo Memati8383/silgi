@@ -61,6 +61,20 @@ async function toggle(extension: ExtensionEntry) {
     busy.value = set;
   }
 }
+
+async function remove(extension: ExtensionEntry) {
+  busy.value = new Set(busy.value).add(extension.id);
+  try {
+    await api.removeExtension(extension.id);
+    extensions.value = extensions.value.filter((item) => item.id !== extension.id);
+  } catch (cause) {
+    emit("notify", friendlyError(cause), true);
+  } finally {
+    const set = new Set(busy.value);
+    set.delete(extension.id);
+    busy.value = set;
+  }
+}
 </script>
 
 <template>
@@ -129,6 +143,14 @@ async function toggle(extension: ExtensionEntry) {
         <div class="row-actions">
           <button class="btn ghost icon" :title="t('common.openFolder')" @click="api.openInExplorer(extension.path)">
             <Icon name="folder" />
+          </button>
+          <button
+            class="btn ghost icon danger"
+            :title="t('common.remove')"
+            :disabled="busy.has(extension.id)"
+            @click="remove(extension)"
+          >
+            <Icon name="trash" />
           </button>
           <ToggleSwitch
             :model-value="extension.enabled"

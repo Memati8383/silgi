@@ -325,6 +325,7 @@ export const api = {
   uninstallUpdate: (kb: string) => invoke<string>("uninstall_update", { kb }),
   listExtensions: (force = false) => invoke<ExtensionEntry[]>("list_extensions", { force }),
   setExtension: (id: string, enabled: boolean) => invoke<void>("set_extension", { id, enabled }),
+  removeExtension: (id: string) => invoke<void>("remove_extension", { id }),
   listPackages: (force = false) => invoke<PackageEntry[]>("list_packages", { force }),
   uninstallPackage: (manager: string, name: string) =>
     invoke<string>("uninstall_package", { manager, name }),

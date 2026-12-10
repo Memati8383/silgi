@@ -527,6 +527,13 @@ pub fn set_extension(id: String, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn remove_extension(id: String) -> Result<(), String> {
+    inventory::extensions::remove_extension(&id).map_err(|error| error.to_string())?;
+    cache::invalidate("extensions");
+    Ok(())
+}
+
+#[tauri::command(async)]
 pub fn list_packages(force: Option<bool>) -> Vec<PackageEntry> {
     cache::cached(
         "packages",
@@ -558,6 +565,7 @@ pub fn uninstall_package(manager: String, name: String) -> Result<String, String
     let command = match manager.to_ascii_lowercase().as_str() {
         "scoop" => format!("scoop uninstall \"{name}\""),
         "chocolatey" | "choco" => format!("choco uninstall \"{name}\" -y"),
+        "winget" => format!("winget uninstall --name \"{name}\" --silent --accept-source-agreements"),
         other => return Err(format!("bilinmeyen paket yöneticisi: {other}")),
     };
     let outcome =

@@ -6,11 +6,27 @@ use serde::Deserialize;
 #[serde(rename_all = "PascalCase")]
 struct RawFeature {
     feature_name: String,
-    state: String,
+    state: serde_json::Value,
     #[serde(default)]
     display_name: Option<String>,
     #[serde(default)]
     description: Option<String>,
+}
+
+fn parse_feature_state(value: &serde_json::Value) -> (String, bool) {
+    match value {
+        serde_json::Value::String(s) => (s.clone(), s.eq_ignore_ascii_case("Enabled")),
+        serde_json::Value::Number(n) => match n.as_u64() {
+            Some(2) => ("Enabled".to_string(), true),
+            Some(0) => ("Disabled".to_string(), false),
+            Some(1) => ("DisablePending".to_string(), false),
+            Some(3) => ("EnablePending".to_string(), false),
+            Some(6) => ("DisabledWithPayloadRemoved".to_string(), false),
+            Some(other) => (other.to_string(), false),
+            None => ("Unknown".to_string(), false),
+        },
+        _ => ("Unknown".to_string(), false),
+    }
 }
 
 #[derive(Deserialize)]
@@ -29,7 +45,7 @@ pub fn list_features() -> anyhow::Result<Vec<FeatureEntry>> {
     let mut result: Vec<FeatureEntry> = raw
         .into_iter()
         .map(|item| {
-            let enabled = item.state.eq_ignore_ascii_case("Enabled");
+            let (state, enabled) = parse_feature_state(&item.state);
             FeatureEntry {
                 name: item.feature_name.clone(),
                 display_name: item
@@ -37,7 +53,7 @@ pub fn list_features() -> anyhow::Result<Vec<FeatureEntry>> {
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or(item.feature_name),
                 description: item.description.filter(|v| !v.trim().is_empty()),
-                state: item.state,
+                state,
                 enabled,
             }
         })

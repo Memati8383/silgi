@@ -328,6 +328,73 @@ pub fn set_extension_enabled(id: &str, enabled: bool) -> anyhow::Result<()> {
     }
 }
 
+pub fn remove_extension(id: &str) -> anyhow::Result<()> {
+    let entry = find_extension(id).ok_or_else(|| anyhow::anyhow!("extension not found"))?;
+    if !browser_processes(&entry.browser).is_empty() {
+        anyhow::bail!("close {} before removing extensions", entry.browser);
+    }
+    if entry.browser == "Firefox" {
+        firefox_remove(&entry)
+    } else {
+        chromium_remove(&entry)
+    }
+}
+
+fn chromium_remove(entry: &ExtensionEntry) -> anyhow::Result<()> {
+    let extension_dir = Path::new(&entry.path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| anyhow::anyhow!("invalid extension path"))?;
+    let profile = extension_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .ok_or_else(|| anyhow::anyhow!("could not locate the browser profile"))?;
+    let prefs_path = profile.join("Preferences");
+    if prefs_path.exists()
+        && let Ok(text) = std::fs::read_to_string(&prefs_path)
+        && let Ok(mut value) = serde_json::from_str::<Value>(&text)
+        && let Some(extension_id) = extension_dir.file_name().and_then(|v| v.to_str())
+        && let Some(settings) = value
+            .get_mut("extensions")
+            .and_then(|v| v.get_mut("settings"))
+            .and_then(|v| v.as_object_mut())
+    {
+        settings.remove(extension_id);
+        let _ = write_json_pretty(&prefs_path, &value);
+    }
+    if extension_dir.exists() {
+        std::fs::remove_dir_all(&extension_dir)?;
+    }
+    Ok(())
+}
+
+fn firefox_remove(entry: &ExtensionEntry) -> anyhow::Result<()> {
+    let mut current = Path::new(&entry.path).parent();
+    while let Some(dir) = current {
+        let prefs = dir.join("extensions.json");
+        if prefs.exists() {
+            if let Ok(text) = std::fs::read_to_string(&prefs)
+                && let Ok(mut value) = serde_json::from_str::<Value>(&text)
+                && let Some(addons) = value.get_mut("addons").and_then(|v| v.as_array_mut())
+            {
+                addons.retain(|addon| {
+                    addon.get("path").and_then(|v| v.as_str()) != Some(entry.path.as_str())
+                });
+                let _ = write_json_pretty(&prefs, &value);
+            }
+            break;
+        }
+        current = dir.parent();
+    }
+    let target = Path::new(&entry.path);
+    if target.is_dir() {
+        std::fs::remove_dir_all(target)?;
+    } else if target.exists() {
+        std::fs::remove_file(target)?;
+    }
+    Ok(())
+}
+
 pub fn browser_processes(browser: &str) -> Vec<String> {
     let names: &[&str] = match browser {
         "Chrome" => &["chrome.exe"],

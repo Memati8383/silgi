@@ -81,6 +81,7 @@
 }
 
 html,
+html,
 body,
 #app {
   height: 100%;
@@ -139,6 +140,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
   padding: 18px 12px 14px;
   border-right: 1px solid var(--border);
   background: var(--sidebar);
@@ -302,6 +304,7 @@ textarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   height: 100%;
 }
 
@@ -1008,6 +1011,8 @@ textarea {
 }
 
 .dialog-body {
+  flex: 1;
+  min-height: 0;
   padding: 0 22px 18px;
   overflow-y: auto;
 }

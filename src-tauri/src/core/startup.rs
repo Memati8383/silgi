@@ -53,6 +53,35 @@ fn open_registry(key: &str) -> Option<RegKey> {
         .ok()
 }
 
+fn startup_approved_key_for_run(key: &str) -> Option<&'static str> {
+    if key.eq_ignore_ascii_case(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") {
+        Some(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+    } else if key.eq_ignore_ascii_case(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run") {
+        Some(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+    } else if key.eq_ignore_ascii_case(
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+    ) {
+        Some(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32")
+    } else {
+        None
+    }
+}
+
+fn is_startup_approved(approved_key: Option<&str>, name: &str) -> bool {
+    let Some(approved_key) = approved_key else {
+        return true;
+    };
+    let Some(root) = open_registry(approved_key) else {
+        return true;
+    };
+    let Ok(raw) = root.get_raw_value(name) else {
+        return true;
+    };
+    // Windows Task Manager / Settings writes REG_BINARY where bit 0 of byte 0
+    // is 1 when disabled (e.g. 0x03, 0x07) and 0 when enabled (e.g. 0x02, 0x06).
+    raw.bytes.first().is_none_or(|&b| (b & 1) == 0)
+}
+
 fn read_run_key(
     key: &str,
     location: &str,
@@ -62,6 +91,7 @@ fn read_run_key(
     let Some(root) = open_registry(key) else {
         return;
     };
+    let approved_key = startup_approved_key_for_run(key);
     for (name, _) in root.enum_values().flatten() {
         let Ok(value) = root.get_value::<String, _>(&name) else {
             continue;
@@ -70,7 +100,8 @@ fn read_run_key(
             continue;
         }
         let id = format!("startup:reg:{key}#{name}");
-        let enabled = !disabled.iter().any(|item| item.id == id);
+        let enabled = !disabled.iter().any(|item| item.id == id)
+            && is_startup_approved(approved_key, &name);
         out.push(StartupEntry {
             id,
             name: name.clone(),
@@ -118,12 +149,21 @@ fn scan_registry(out: &mut Vec<StartupEntry>, disabled: &[DisabledStartup]) {
 
 fn scan_folders(out: &mut Vec<StartupEntry>) {
     let folders = [
-        crate::core::safety::roaming_app_data()
-            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
-        crate::core::safety::program_data()
-            .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+        (
+            crate::core::safety::roaming_app_data()
+                .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+        ),
+        (
+            crate::core::safety::program_data()
+                .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+        ),
     ];
-    for folder in folders.into_iter().flatten() {
+    for (folder, approved_key) in folders {
+        let Some(folder) = folder else {
+            continue;
+        };
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;
         };
@@ -132,13 +172,15 @@ fn scan_folders(out: &mut Vec<StartupEntry>) {
             if path.is_dir() {
                 continue;
             }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let enabled = is_startup_approved(Some(approved_key), &name);
             out.push(StartupEntry {
                 id: format!("startup:folder:{}", short_hash(&path.to_string_lossy())),
-                name: entry.file_name().to_string_lossy().to_string(),
+                name,
                 command: path.to_string_lossy().to_string(),
                 location: folder.to_string_lossy().to_string(),
                 kind: StartupKind::Folder,
-                enabled: true,
+                enabled,
                 can_toggle: false,
                 publisher: None,
             });

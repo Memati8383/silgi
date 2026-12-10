@@ -222,6 +222,16 @@ pub fn list_packages() -> Vec<PackageEntry> {
             });
         }
     }
+    for app in crate::core::inventory::winget::read_winget_apps() {
+        packages.push(PackageEntry {
+            id: format!("winget:{}", app.name),
+            name: app.name,
+            version: app.version,
+            manager: "winget".into(),
+            install_path: None,
+            uninstall_command: app.uninstall_string,
+        });
+    }
     packages.sort_by(|a, b| {
         a.manager.cmp(&b.manager).then_with(|| {
             a.name
