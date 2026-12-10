@@ -624,12 +624,32 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 2px;
-                                Text { text: "Silgi v0.1.0"; color: #F8FAFC; font-size: 18px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text { text: "Silgi"; color: #F8FAFC; font-size: 19px; font-weight: 700; }
+                                    Rectangle {
+                                        border-radius: 6px;
+                                        background: #1E293B;
+                                        border-width: 1px;
+                                        border-color: #334155;
+                                        width: 56px;
+                                        height: 22px;
+                                        Text {
+                                            text: "v0.1.0";
+                                            color: #93C5FD;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
                                 Text { text: "Windows uygulama temizleyici • Saf Masaüstü (Slint)"; color: #94A3B8; font-size: 12.5px; }
                             }
                         }
                         Text {
-                            text: "Silgi; kurulu programları, kalıntıları, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek yerden yönetmek için geliştirilmiştir.";
+                            text: "Silgi; kurulu programları, artık dosya ve kayıt defteri kalıntılarını, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek merkezden güvenle yönetmek için geliştirilmiştir.";
                             color: #CBD5E1;
                             font-size: 12.5px;
                             wrap: word-wrap;
@@ -644,9 +664,40 @@ export component AppWindow inherits Window {
                     border-color: #252A38;
                     VerticalLayout {
                         padding: 18px;
+                        spacing: 10px;
+                        Text { text: "Öne Çıkan Özellikler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                Text { text: "• Akıllı Kaldırma ve Kalıntı Taraması"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: "• Başlangıç Öğeleri ve Tarayıcı Uzantıları"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: "• Winget, Scoop ve Chocolatey Desteği"; color: #CBD5E1; font-size: 12px; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                Text { text: "• Güvenli Karantina ve Geri Yükleme"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: "• Gerçek Zamanlı Kurulum İzleyici"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: "• %100 Yerel Çalışma (Telemetri Yok)"; color: #CBD5E1; font-size: 12px; }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
                         spacing: 8px;
                         Text { text: "Teknik Bilgiler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        HorizontalLayout { Text { text: "Sürüm"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "0.1.0"; color: #F8FAFC; font-size: 12.5px; } }
                         HorizontalLayout { Text { text: "Arayüz"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Slint (Native Rust)"; color: #F8FAFC; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: "Platform"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Windows (x64)"; color: #F8FAFC; font-size: 12.5px; } }
                         HorizontalLayout { Text { text: "Desteklenen Kaynaklar"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Registry, Store, Steam, Winget, Scoop, Chocolatey"; color: #F8FAFC; font-size: 12.5px; } }
                         HorizontalLayout { Text { text: "Lisans"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "MIT"; color: #F8FAFC; font-size: 12.5px; } }
                     }
