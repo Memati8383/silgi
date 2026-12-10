@@ -10,7 +10,7 @@ env:
 
 jobs:
   build:
-    name: Build installers
+    name: Build Windows binaries
     runs-on: windows-latest
     permissions:
       contents: write
@@ -19,28 +19,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build Tauri bundles
-        run: npm run tauri build
+      - name: Build Slint UI and CLI (release)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin silgi-slint --bin silgi-cli
 
       # Code signing is optional: when the repository has a base64-encoded
       # PFX in the SIGNING_CERT secret, every produced binary is signed
-      # before upload. Without the secret the build still ships unsigned —
-      # SmartScreen will warn, which is the documented tradeoff for
-      # keyless releases.
+      # before upload. Without the secret the build still ships unsigned.
       - name: Sign binaries (optional)
         if: env.HAS_SIGNING == 'true'
         shell: pwsh
@@ -54,9 +44,9 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           $targets = @(
-            "src-tauri\target\release\silgi.exe",
+            "src-tauri\target\release\silgi-slint.exe",
             "src-tauri\target\release\silgi-cli.exe"
-          ) + (Get-ChildItem "src-tauri\target\release\bundle\**\*.exe" -ErrorAction SilentlyContinue).FullName
+          )
           foreach ($target in $targets) {
             & $signtool.FullName sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr $env:SIGNING_TIME /td SHA256 $target
           }
@@ -65,10 +55,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item src-tauri\target\release\silgi.exe release\
+          Copy-Item src-tauri\target\release\silgi-slint.exe release\
           Copy-Item src-tauri\target\release\silgi-cli.exe release\
-          Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.exe,*.msi |
-            Copy-Item -Destination release\
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
