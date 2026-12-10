@@ -1,4 +1,4 @@
-import { Button, LineEdit, ListView, Switch } from "std-widgets.slint";
+import { Button, LineEdit, ListView, ScrollView, Switch } from "std-widgets.slint";
 
 export struct TopApp {
     name: string,
@@ -155,10 +155,18 @@ export component AppWindow inherits Window {
     in-out property <float> ratio-portable: 0.0;
 
     // Settings properties
+    in property <bool> is-admin: false;
     in-out property <int> cfg-quarantine-days: 30;
     in-out property <bool> cfg-restore-point: true;
     in-out property <bool> cfg-quarantine-leftovers: true;
     in-out property <string> cfg-language: "tr";
+    in-out property <bool> cfg-auto-scan-leftovers: true;
+    in-out property <bool> cfg-deep-registry-scan: true;
+    in-out property <bool> cfg-confirm-before-delete: true;
+    in-out property <bool> cfg-close-running-apps: false;
+    in-out property <bool> cfg-show-system-apps: false;
+    in-out property <bool> cfg-compact-list: false;
+    in-out property <bool> cfg-auto-refresh: true;
 
     callback tab-changed(int);
     callback filter-changed(int);
@@ -499,9 +507,11 @@ export component AppWindow inherits Window {
             }
 
             // Dedicated Settings View (tab 11)
-            if root.active-tab == 11: VerticalLayout {
+            if root.active-tab == 11: ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    spacing: 12px;
+                    padding-right: 6px;
 
                 Rectangle {
                     border-radius: 12px;
@@ -619,6 +629,157 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
+                        Text { text: "Kaldırma ve Tarama"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Kaldırma sonrası otomatik kalıntı tara"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Program kaldırıldıktan hemen sonra artık dosya ve kayıtları tarar."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-auto-scan-leftovers;
+                                toggled => { root.cfg-auto-scan-leftovers = self.checked; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Derin kayıt defteri taraması"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "HKLM ve HKCU altında daha kapsamlı kalıntı araması yapar."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-deep-registry-scan;
+                                toggled => { root.cfg-deep-registry-scan = self.checked; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Silme öncesi onay iste"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Kalıcı silme ve kaldırma işlemlerinden önce onay penceresi gösterir."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-confirm-before-delete;
+                                toggled => { root.cfg-confirm-before-delete = self.checked; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Çalışan uygulamaları otomatik kapat"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Kaldırma sırasında açık olan hedef uygulama işlemlerini sonlandırır."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-close-running-apps;
+                                toggled => { root.cfg-close-running-apps = self.checked; }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: "Görünüm ve Davranış"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Sistem uygulamalarını göster"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Windows bileşenlerini ve sistem paketlerini listede görünür kılar."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-show-system-apps;
+                                toggled => { root.cfg-show-system-apps = self.checked; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Sıkışık liste görünümü"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Satır yüksekliğini azaltarak tek ekranda daha fazla öğe gösterir."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-compact-list;
+                                toggled => { root.cfg-compact-list = self.checked; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Başlangıçta otomatik tara"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Uygulama açıldığında kurulu program listesini otomatik yeniler."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-auto-refresh;
+                                toggled => { root.cfg-auto-refresh = self.checked; }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: "Yönetici Yetkisi"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: root.is-admin ? "Yönetici olarak çalışıyor" : "Standart kullanıcı yetkisi";
+                                    color: root.is-admin ? #4ADE80 : #FBBF24;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: root.is-admin
+                                        ? "Tüm sistem programları, hizmetler ve kayıt defteri anahtarları tam yetkiyle yönetilebilir."
+                                        : "Bazı sistem programlarını kaldırmak için yönetici yetkisi gerekebilir.";
+                                    color: #94A3B8;
+                                    font-size: 11.5px;
+                                }
+                            }
+                            if !root.is-admin: Button {
+                                text: "Yönetici Olarak Başlat";
+                                clicked => { root.relaunch-elevated(); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
                         Text { text: "Bakım ve Veri"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
@@ -646,14 +807,20 @@ export component AppWindow inherits Window {
                                     root.cfg-restore-point = true;
                                     root.cfg-quarantine-leftovers = true;
                                     root.cfg-language = "tr";
+                                    root.cfg-auto-scan-leftovers = true;
+                                    root.cfg-deep-registry-scan = true;
+                                    root.cfg-confirm-before-delete = true;
+                                    root.cfg-close-running-apps = false;
+                                    root.cfg-show-system-apps = false;
+                                    root.cfg-compact-list = false;
+                                    root.cfg-auto-refresh = true;
                                     root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
                                 }
                             }
                         }
                     }
                 }
-
-                Rectangle { vertical-stretch: 1; }
+                }
             }
 
             // Dedicated About View (tab 12)
