@@ -1,5 +1,10 @@
 import { Button, LineEdit, ListView, Switch } from "std-widgets.slint";
 
+export struct TopApp {
+    name: string,
+    size-text: string,
+}
+
 export struct UiRow {
     id: string,
     title: string,
@@ -142,6 +147,7 @@ export component AppWindow inherits Window {
     in-out property <string> stat-extensions: "0";
     in-out property <string> stat-quarantine: "0";
     in-out property <string> stat-history: "0";
+    in-out property <[TopApp]> top-apps: [];
     in-out property <float> ratio-desktop: 0.0;
     in-out property <float> ratio-store: 0.0;
     in-out property <float> ratio-pkg: 0.0;
@@ -360,6 +366,28 @@ export component AppWindow inherits Window {
                                     background: bar.col;
                                 }
                             }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Text { text: "En Büyük Uygulamalar"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        if root.top-apps.length == 0: Text {
+                            text: root.is-loading ? "Yükleniyor..." : "Boyut bilgisi yok.";
+                            color: #94A3B8;
+                            font-size: 12px;
+                        }
+                        for app in root.top-apps: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: app.name; color: #CBD5E1; font-size: 12px; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: app.size-text; color: #F8FAFC; font-size: 12px; font-weight: 600; }
                         }
                     }
                 }

@@ -463,6 +463,22 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                         ui.set_stat_quarantine(SharedString::from(d.quarantine_count.to_string()));
                         ui.set_stat_history(SharedString::from(d.history.len().to_string()));
 
+                        let mut sized: Vec<&models::AppEntry> = d
+                            .apps
+                            .iter()
+                            .filter(|a| a.size_bytes.unwrap_or(0) > 0)
+                            .collect();
+                        sized.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+                        let top: Vec<TopApp> = sized
+                            .into_iter()
+                            .take(5)
+                            .map(|a| TopApp {
+                                name: SharedString::from(a.name.clone()),
+                                size_text: SharedString::from(format_bytes(a.size_bytes.unwrap_or(0))),
+                            })
+                            .collect();
+                        ui.set_top_apps(ModelRc::new(VecModel::from(top)));
+
                         let recent_rows: Vec<UiRow> = d
                             .history
                             .into_iter()
