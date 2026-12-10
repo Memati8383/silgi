@@ -44,9 +44,10 @@ const options = ref({
 });
 
 let unlisten: UnlistenFn | null = null;
+let disposed = false;
 
 onMounted(async () => {
-  unlisten = await listen<ProgressEvent>("uninstall-progress", (event) => {
+  const fn = await listen<ProgressEvent>("uninstall-progress", (event) => {
     if (event.payload.appId !== props.app.id) return;
     progress.value = {
       percent: Math.max(0, Math.min(1, event.payload.percent)),
@@ -54,6 +55,11 @@ onMounted(async () => {
       stage: event.payload.stage,
     };
   });
+  if (disposed) {
+    fn();
+    return;
+  }
+  unlisten = fn;
   await loadPlan();
   loadProcesses();
 });
@@ -82,7 +88,9 @@ async function closeProcess(process: RunningProcess) {
 }
 
 onBeforeUnmount(() => {
+  disposed = true;
   unlisten?.();
+  unlisten = null;
 });
 
 async function loadPlan() {

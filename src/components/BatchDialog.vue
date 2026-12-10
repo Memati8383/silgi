@@ -42,21 +42,36 @@ const options = ref({
 
 let unlistenProgress: UnlistenFn | null = null;
 let unlistenBatch: UnlistenFn | null = null;
+let disposed = false;
 
 onMounted(async () => {
-  unlistenProgress = await listen("uninstall-progress", (event) => {
+  const fnProgress = await listen("uninstall-progress", (event) => {
     const payload = event.payload as { message?: string };
     if (payload.message) currentMessage.value = payload.message;
   });
-  unlistenBatch = await listen<BatchProgress>("batch-progress", (event) => {
+  if (disposed) {
+    fnProgress();
+    return;
+  }
+  unlistenProgress = fnProgress;
+
+  const fnBatch = await listen<BatchProgress>("batch-progress", (event) => {
     progress.value = event.payload;
   });
+  if (disposed) {
+    fnBatch();
+    return;
+  }
+  unlistenBatch = fnBatch;
   await loadPlans();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   unlistenProgress?.();
+  unlistenProgress = null;
   unlistenBatch?.();
+  unlistenBatch = null;
 });
 
 async function loadPlans() {
