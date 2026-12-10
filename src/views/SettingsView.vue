@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive } from "vue";
+import { reactive, watch } from "vue";
 import type { AppInfo, Settings } from "../api";
 import { api } from "../api";
 import { t, setLocale } from "../i18n";
@@ -14,6 +14,14 @@ const emit = defineEmits<{
 }>();
 
 const form = reactive<Settings>({ ...props.settings });
+
+watch(
+  () => props.settings,
+  (next) => {
+    Object.assign(form, next);
+  },
+  { deep: true },
+);
 
 function set<K extends keyof Settings>(key: K, value: Settings[K]) {
   form[key] = value;
@@ -172,6 +180,26 @@ async function prune() {
       <div class="field">
         <div class="toggle-title">{{ t("settings.license") }}</div>
         <span class="badge outline">MIT</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">{{ t("settings.developer") }}</div>
+      <div class="field">
+        <div>
+          <div class="toggle-title">{{ t("settings.developerName") }}</div>
+          <div class="toggle-desc">{{ t("settings.developerRole") }}</div>
+        </div>
+        <span class="badge accent">Open Source</span>
+      </div>
+      <div class="field">
+        <div class="toggle-title">{{ t("settings.techStack") }}</div>
+        <div class="row" style="gap: 6px; flex-wrap: wrap">
+          <span class="badge outline mono">Rust</span>
+          <span class="badge outline mono">Tauri v2</span>
+          <span class="badge outline mono">Vue 3</span>
+          <span class="badge outline mono">TypeScript</span>
+        </div>
       </div>
     </div>
   </div>

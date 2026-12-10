@@ -42,6 +42,7 @@ const icons: Record<string, string> = {
     '<g transform="rotate(-40 12 12)"><rect x="5.2" y="7.2" width="13.6" height="9.6" rx="2.1"/><path d="M12.6 7.2v9.6"/></g><path d="M3.8 20.6h7.4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
 };
 

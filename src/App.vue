@@ -53,7 +53,13 @@ const quarantineCount = ref(0);
 const leftoversAppId = ref<string | undefined>();
 const toast = ref("");
 const toastError = ref(false);
+const sidebarCollapsed = ref(localStorage.getItem("silgi.sidebarCollapsed") === "true");
 let toastTimer: number | undefined;
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  localStorage.setItem("silgi.sidebarCollapsed", String(sidebarCollapsed.value));
+}
 let mediaQuery: MediaQueryList | null = null;
 
 const navGroups = [
@@ -258,11 +264,11 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark"><BrandMark /></div>
-        <div>
+        <div class="brand-text">
           <div class="brand-name">{{ t("app.name") }}</div>
           <div class="brand-tagline">{{ t("app.tagline") }}</div>
         </div>
@@ -275,10 +281,11 @@ function onKeydown(event: KeyboardEvent) {
           :key="item.id"
           class="nav-item"
           :class="{ active: view === item.id }"
+          :title="sidebarCollapsed ? t(item.key) : undefined"
           @click="view = item.id as ViewId"
         >
           <span class="nav-icon"><Icon :name="item.icon" /></span>
-          <span>{{ t(item.key) }}</span>
+          <span class="nav-text">{{ t(item.key) }}</span>
           <span v-if="item.id === 'apps'" class="nav-count">{{ apps.length }}</span>
           <span v-else-if="item.id === 'quarantine' && quarantineCount" class="nav-count">
             {{ quarantineCount }}
@@ -287,11 +294,21 @@ function onKeydown(event: KeyboardEvent) {
       </nav>
 
       <div class="sidebar-footer">
-        <button class="nav-item" :class="{ active: view === 'settings' }" @click="view = 'settings'">
+        <button
+          class="nav-item"
+          :class="{ active: view === 'settings' }"
+          :title="sidebarCollapsed ? t('nav.settings') : undefined"
+          @click="view = 'settings'"
+        >
           <span class="nav-icon"><Icon name="settings" /></span>
-          <span>{{ t("nav.settings") }}</span>
+          <span class="nav-text">{{ t("nav.settings") }}</span>
         </button>
-        <button class="admin-pill" style="border: 0; text-align: left" @click="!elevated && elevate()">
+        <button
+          class="admin-pill"
+          style="border: 0; text-align: left"
+          :title="sidebarCollapsed ? (elevated ? t('common.elevated') : t('common.notElevated')) : undefined"
+          @click="!elevated && elevate()"
+        >
           <span class="admin-dot" :class="{ off: !elevated }" />
           <span class="grow">{{ elevated ? t("common.elevated") : t("common.notElevated") }}</span>
           <Icon v-if="!elevated" name="arrow" :size="14" />
@@ -301,9 +318,18 @@ function onKeydown(event: KeyboardEvent) {
 
     <main class="main">
       <header class="topbar">
-        <div class="page-heading">
-          <h1 class="page-title">{{ t(current.title) }}</h1>
-          <p class="page-subtitle">{{ t(current.subtitle) }}</p>
+        <div class="page-heading-row">
+          <button
+            class="btn ghost icon"
+            :title="t('nav.toggleSidebar')"
+            @click="toggleSidebar"
+          >
+            <Icon name="sidebar" />
+          </button>
+          <div class="page-heading">
+            <h1 class="page-title">{{ t(current.title) }}</h1>
+            <p class="page-subtitle">{{ t(current.subtitle) }}</p>
+          </div>
         </div>
         <div class="topbar-actions">
           <span v-if="showSearch && search" class="badge outline">{{ search }}</span>
