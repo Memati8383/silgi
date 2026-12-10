@@ -32,6 +32,7 @@ const options = ref({
   createRestorePoint: props.settings.createRestorePoint,
   scanLeftovers: props.settings.scanLeftovers,
   removeLeftovers: false,
+  purgeLeftovers: false,
   quiet: props.settings.quietByDefault,
 });
 
@@ -61,6 +62,8 @@ async function loadPlan() {
     options.value.createRestorePoint = props.settings.createRestorePoint;
     options.value.scanLeftovers = props.settings.scanLeftovers;
     options.value.quiet = props.settings.quietByDefault;
+    options.value.removeLeftovers = false;
+    options.value.purgeLeftovers = false;
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -101,6 +104,14 @@ function close() {
 function leftoversSummary() {
   if (!plan.value) return "";
   return t("apps.leftoverCount", { count: plan.value.leftovers.length });
+}
+
+function onRemoveLeftoversChange() {
+  if (options.value.removeLeftovers) options.value.purgeLeftovers = false;
+}
+
+function onPurgeLeftoversChange() {
+  if (options.value.purgeLeftovers) options.value.removeLeftovers = false;
 }
 </script>
 
@@ -179,13 +190,32 @@ function leftoversSummary() {
                 {{ t("apps.options.scanLeftovers") }}
               </label>
               <label class="check block">
-                <input v-model="options.removeLeftovers" type="checkbox" :disabled="!options.scanLeftovers" />
+                <input
+                  v-model="options.removeLeftovers"
+                  type="checkbox"
+                  :disabled="!options.scanLeftovers || options.purgeLeftovers"
+                  @change="onRemoveLeftoversChange"
+                />
                 {{ t("apps.options.removeLeftovers") }}
+              </label>
+              <label class="check block">
+                <input
+                  v-model="options.purgeLeftovers"
+                  type="checkbox"
+                  :disabled="!options.scanLeftovers"
+                  @change="onPurgeLeftoversChange"
+                />
+                {{ t("apps.options.purgeLeftovers") }}
               </label>
               <label class="check block">
                 <input v-model="options.quiet" type="checkbox" />
                 {{ t("apps.options.quiet") }}
               </label>
+            </div>
+
+            <div v-if="options.purgeLeftovers" class="banner danger mt-16">
+              <Icon name="warning" />
+              <span>{{ t("apps.options.purgeHint") }}</span>
             </div>
 
             <div class="flex mt-16">
@@ -235,10 +265,16 @@ function leftoversSummary() {
               </button>
             </div>
 
+            <div v-if="result.purgedCount" class="banner success mt-16">
+              <Icon name="eraser" />
+              <span>{{ t("apps.purgeDone", { count: result.purgedCount }) }}</span>
+            </div>
+
             <div v-if="result.leftovers.length" class="section mt-16">
               <div class="flex mb-8">
                 <div class="section-title" style="margin: 0">
-                  {{ t("apps.plan.leftovers") }} · {{ result.leftovers.length }}
+                  {{ result.purgedCount ? t("apps.purgedList") : t("apps.plan.leftovers") }} ·
+                  {{ result.leftovers.length }}
                 </div>
               </div>
               <div class="list" style="max-height: 240px; overflow: auto">

@@ -1,4 +1,6 @@
-use crate::core::models::{AppEntry, JunkItem, JunkKind, QuarantineItem, QuarantineSession};
+use crate::core::models::{
+    AppEntry, JunkItem, JunkKind, PurgeResult, QuarantineItem, QuarantineSession,
+};
 use crate::core::paths;
 use crate::core::util::{dir_size, short_hash};
 use anyhow::{Context, Result};
@@ -233,6 +235,131 @@ pub fn quarantine(app: &AppEntry, items: &[JunkItem]) -> Result<QuarantineSessio
         );
     }
     Ok(session)
+}
+
+fn clear_readonly(path: &Path) {
+    let Ok(metadata) = fs::metadata(path) else {
+        return;
+    };
+    let mut permissions = metadata.permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+fn remove_path_permanently(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        if fs::remove_dir_all(path).is_err() {
+            for entry in walkdir::WalkDir::new(path).into_iter().flatten() {
+                clear_readonly(entry.path());
+            }
+            fs::remove_dir_all(path)?;
+        }
+    } else {
+        if fs::remove_file(path).is_err() {
+            clear_readonly(path);
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+fn command_failed(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    lower.contains("error:") || lower.contains("error ") || lower.contains("failed")
+}
+
+/// Delete leftovers permanently. This is the irreversible counterpart of
+/// [`quarantine`]; every item still passes the same protected-location and
+/// registry checks, so an unsafe path can never be erased even if it reaches
+/// the queue.
+fn purge_one(item: &JunkItem) -> Result<u64> {
+    match item.kind {
+        JunkKind::Dir | JunkKind::File | JunkKind::Shortcut | JunkKind::Prefetch => {
+            let path = PathBuf::from(&item.path);
+            if !path.exists() {
+                Ok(0)
+            } else if crate::core::safety::is_protected_path(&path) {
+                Err(anyhow::anyhow!("protected location"))
+            } else {
+                let size = item_size(item);
+                remove_path_permanently(&path)
+                    .with_context(|| format!("could not delete {}", path.display()))
+                    .map(|_| size)
+            }
+        }
+        JunkKind::RegKey => {
+            if !(item.path.to_ascii_lowercase().starts_with("hkcu\\")
+                || item.path.to_ascii_lowercase().starts_with("hklm\\"))
+            {
+                Err(anyhow::anyhow!("unsupported registry hive"))
+            } else if let Err(error) = crate::core::safety::check_registry_removable(&item.path) {
+                Err(anyhow::anyhow!(error))
+            } else {
+                let output =
+                    crate::core::util::run_capture("reg.exe", &["delete", &item.path, "/f"])?;
+                if command_failed(&output) {
+                    Err(anyhow::anyhow!(output.trim().to_string()))
+                } else {
+                    Ok(0)
+                }
+            }
+        }
+        JunkKind::RegValue => match split_reg_value(&item.path) {
+            None => Err(anyhow::anyhow!("invalid registry value path")),
+            Some((key, value)) => {
+                if let Err(error) = crate::core::safety::check_registry_removable(&item.path) {
+                    Err(anyhow::anyhow!(error))
+                } else {
+                    let output = crate::core::util::run_capture(
+                        "reg.exe",
+                        &["delete", key, "/v", value, "/f"],
+                    )?;
+                    if command_failed(&output) {
+                        Err(anyhow::anyhow!(output.trim().to_string()))
+                    } else {
+                        Ok(0)
+                    }
+                }
+            }
+        },
+        JunkKind::Service => {
+            let _ = crate::core::util::run_capture("sc.exe", &["stop", &item.path]);
+            let output = crate::core::util::run_capture("sc.exe", &["delete", &item.path])?;
+            if command_failed(&output) {
+                Err(anyhow::anyhow!(output.trim().to_string()))
+            } else {
+                Ok(0)
+            }
+        }
+        JunkKind::Task => {
+            let output = crate::core::util::run_capture(
+                "schtasks.exe",
+                &["/Delete", "/TN", &item.path, "/F"],
+            )?;
+            if command_failed(&output) {
+                Err(anyhow::anyhow!(output.trim().to_string()))
+            } else {
+                Ok(0)
+            }
+        }
+        JunkKind::FirewallRule => Ok(0),
+    }
+}
+
+pub fn purge(_app: &AppEntry, items: &[JunkItem]) -> PurgeResult {
+    let mut result = PurgeResult::default();
+    for item in items {
+        match purge_one(item) {
+            Ok(size) => {
+                result.removed += 1;
+                result.size_bytes += size;
+            }
+            Err(error) => result.failed.push(format!("{}: {error}", item.display_name)),
+        }
+    }
+    result
 }
 
 pub fn list_sessions() -> Vec<QuarantineSession> {

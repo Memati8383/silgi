@@ -1,7 +1,7 @@
 use crate::core::models::{
     AppEntry, AppInfo, ExtensionEntry, FeatureEntry, HistoryEntry, JunkItem, PackageEntry,
-    QuarantineSession, Settings, StartupEntry, UninstallOptions, UninstallPlan, UninstallResult,
-    UpdateEntry,
+    PurgeResult, QuarantineSession, Settings, StartupEntry, UninstallOptions, UninstallPlan,
+    UninstallResult, UpdateEntry,
 };
 use crate::core::{
     inventory, junk, paths, quarantine, safety, settings, startup, uninstall, util,
@@ -128,6 +128,22 @@ pub fn quarantine_leftovers(
         return Err("Seçilen öğeler artık mevcut değil.".into());
     }
     quarantine::quarantine(&app, &verified).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn purge_leftovers(app_id: String, items: Vec<JunkItem>) -> Result<PurgeResult, String> {
+    let cfg = settings::load();
+    let (app, apps) = find_app(&app_id, &cfg)?;
+    let requested: std::collections::HashSet<String> =
+        items.into_iter().map(|item| item.id).collect();
+    let verified: Vec<JunkItem> = junk::scan_leftovers(&app, &apps)
+        .into_iter()
+        .filter(|item| requested.contains(&item.id) && !item.protected)
+        .collect();
+    if verified.is_empty() {
+        return Err("Seçilen öğeler artık mevcut değil.".into());
+    }
+    Ok(quarantine::purge(&app, &verified))
 }
 
 #[tauri::command]

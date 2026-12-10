@@ -190,6 +190,8 @@ pub struct UninstallResult {
     pub cancelled: bool,
     pub quarantine_session: Option<String>,
     pub quarantine_count: usize,
+    pub purged_count: usize,
+    pub purged_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -199,6 +201,17 @@ pub struct UninstallOptions {
     pub create_restore_point: bool,
     pub scan_leftovers: bool,
     pub remove_leftovers: bool,
+    /// Permanently delete approved leftovers instead of moving them to quarantine.
+    /// This is irreversible and only applies when `remove_leftovers` is set.
+    pub purge_leftovers: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeResult {
+    pub removed: usize,
+    pub failed: Vec<String>,
+    pub size_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

@@ -120,6 +120,7 @@ export interface UninstallOptions {
   createRestorePoint: boolean;
   scanLeftovers: boolean;
   removeLeftovers: boolean;
+  purgeLeftovers: boolean;
 }
 
 export interface ProgressEvent {
@@ -143,6 +144,14 @@ export interface UninstallResult {
   cancelled: boolean;
   quarantineSession?: string | null;
   quarantineCount: number;
+  purgedCount: number;
+  purgedBytes: number;
+}
+
+export interface PurgeResult {
+  removed: number;
+  failed: string[];
+  sizeBytes: number;
 }
 
 export interface QuarantineItem {
@@ -259,6 +268,8 @@ export const api = {
     invoke<UninstallResult>("uninstall_app", { appId, options }),
   quarantineLeftovers: (appId: string, items: JunkItem[]) =>
     invoke<QuarantineSession>("quarantine_leftovers", { appId, items }),
+  purgeLeftovers: (appId: string, items: JunkItem[]) =>
+    invoke<PurgeResult>("purge_leftovers", { appId, items }),
   listQuarantine: () => invoke<QuarantineSession[]>("list_quarantine"),
   restoreQuarantine: (id: string) => invoke<string[]>("restore_quarantine", { id }),
   deleteQuarantine: (id: string) => invoke<void>("delete_quarantine", { id }),

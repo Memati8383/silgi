@@ -24,8 +24,10 @@ Silgi is a modern Windows uninstaller built with a **Rust + Tauri 2** backend an
 game launchers and package managers, removes them with the right silent switches, and then cleans up
 what they leave behind.
 
-Every removal is **reversible**. Leftovers are moved to quarantine with their registry data exported,
-so you can restore a program instead of guessing what a "deep clean" destroyed.
+By default every removal is **reversible**. Leftovers are moved to quarantine with their registry
+data exported, so you can restore a program instead of guessing what a "deep clean" destroyed. When
+you really want no traces left, an explicit **permanent cleanup** option deletes the approved items
+without keeping a copy — clearly marked as irreversible.
 
 > **Status:** `0.1.0` early preview. Built and tested on Windows 11 x64.
 
@@ -42,7 +44,9 @@ three things differently:
 - **Look first.** A plan is always prepared before anything runs: method, command, leftover list and
   warnings. You approve the plan, not a black box.
 - **Move, don't delete.** Files go to a quarantine folder inside Silgi's data directory. Registry keys
-  are exported to `.reg` first. Restoring a session puts everything back.
+  are exported to `.reg` first. Restoring a session puts everything back. If you need a truly
+  leftover-free machine, the permanent cleanup mode erases the same verified items without keeping
+  a copy.
 - **Stay local.** No telemetry, no accounts, no background service, no network calls. A single
   portable executable and a small data folder.
 
@@ -73,6 +77,7 @@ three things differently:
 | --- | --- |
 | **Plan preview** | Shows exactly what will run and what will be touched before execution. |
 | **Quarantine** | Moves files and registry data into a dated session; restore or delete later from the UI or CLI. |
+| **Permanent cleanup** | An explicit, opt-in mode that deletes the same verified leftovers without quarantine. Marked irreversible in the UI and CLI. |
 | **Restore point** | Optionally creates a Windows System Restore checkpoint before removal. |
 | **Protected paths** | Refuses to touch Windows, Program Files, user-profile roots, and Silgi's own executable and data directories. |
 | **History** | Keeps the last 500 removals with status, exit code, duration and quarantine session. |
@@ -95,8 +100,9 @@ three things differently:
    verifies that the registry entry is gone. Reboot requirements are reported, not forced.
 4. **Scan** looks for leftovers using names, publishers, install paths and registry evidence. Low
    confidence matches are marked, not silently selected.
-5. **Quarantine** moves the approved items into a session folder and exports registry keys with
-   `reg export`. The session can be restored at any time.
+5. **Clean** either moves the approved items into a quarantine session (registry keys exported with
+   `reg export`, restorable at any time) or, in permanent cleanup mode, deletes them outright. Both
+   modes apply the same protected-path and protected-registry checks.
 
 ## Requirements
 
@@ -162,6 +168,7 @@ silgi-cli uninstall <app> [flags]          uninstall an application
         --no-restore-point                 skip the System Restore checkpoint
         --keep-leftovers                   do not scan for leftovers
         --clean                            scan and quarantine leftovers
+        --purge-leftovers                  delete leftovers permanently (irreversible)
 silgi-cli quarantine                       list quarantine sessions
 silgi-cli restore <session>                restore a quarantine session
 silgi-cli history                          show removal history
@@ -199,7 +206,7 @@ src-tauri/src/
                             features, updates, extensions
   core/uninstall.rs         plan building, execution, verification
   core/junk.rs              leftover scanner
-  core/quarantine.rs        move, restore and delete sessions
+  core/quarantine.rs        quarantine, permanent purge, restore and delete
   core/startup.rs           startup entries
   core/safety.rs            protected-path checks
   core/commands.rs          Tauri command surface
@@ -253,9 +260,11 @@ kaldırıcıdır. Kayıt defteri, MSI, Microsoft Store, oyun mağazaları ve pak
 uygulamaları bulur; doğru sessiz kaldırma komutlarıyla kaldırır ve geride kalan dosya, kısayol,
 kayıt defteri kaydı, servis ve görevleri tarar.
 
-Temel ilke **hiçbir şeyin kalıcı olarak silinmemesidir**: kalıntılar karantinaya taşınır, kayıt
-defteri verisi `.reg` olarak dışa aktarılır ve tek tıkla geri yüklenebilir. Kaldırma öncesinde plan
-gösterilir; Windows, Program Files, kullanıcı profili kökleri ve Silgi'nin kendi dizinleri korunur.
+Varsayılan ilke **hiçbir şeyin kalıcı olarak silinmemesidir**: kalıntılar karantinaya taşınır, kayıt
+defteri verisi `.reg` olarak dışa aktarılır ve tek tıkla geri yüklenebilir. Tamamen kalıntısız bir
+sistem isteyenler için, aynı güvenlik kontrollerinden geçen **kalıcı temizlik** seçeneği de vardır;
+bu mod kopya tutmadan siler ve arayüzde/CLI'da geri alınamaz olarak işaretlenir. Kaldırma öncesinde
+plan gösterilir; Windows, Program Files, kullanıcı profili kökleri ve Silgi'nin kendi dizinleri korunur.
 
 Arayüz Türkçe ve İngilizce, açık/koyu/sistem temalıdır. Telemetri yoktur, ağ çağrısı yapılmaz.
 Derlemek için `npm install` ve `npm run tauri build` yeterlidir.

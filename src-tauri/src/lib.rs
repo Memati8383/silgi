@@ -16,6 +16,7 @@ pub fn run() {
             plan_uninstall,
             uninstall_app,
             quarantine_leftovers,
+            purge_leftovers,
             list_quarantine,
             restore_quarantine,
             delete_quarantine,

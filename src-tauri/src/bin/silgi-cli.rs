@@ -15,6 +15,7 @@ Kullanım:
         --no-restore-point          Geri yükleme noktası oluşturma
         --keep-leftovers            Kalıntıları tarama/karantinaya alma
         --clean                     Kalıntıları bulup karantinaya al
+        --purge-leftovers           Kalıntıları kalıcı olarak sil (geri alınamaz)
   silgi-cli quarantine                Karantina oturumlarını listele
   silgi-cli restore <oturum>          Karantina oturumunu geri yükle
   silgi-cli history                   Kaldırma geçmişini göster
@@ -131,6 +132,7 @@ fn cmd_uninstall(
     restore_point: bool,
     keep_leftovers: bool,
     clean: bool,
+    purge: bool,
 ) {
     let cfg = settings::load();
     let apps = load_apps(&cfg);
@@ -161,7 +163,8 @@ fn cmd_uninstall(
         quiet,
         create_restore_point: restore_point,
         scan_leftovers: !keep_leftovers,
-        remove_leftovers: clean,
+        remove_leftovers: clean || purge,
+        purge_leftovers: purge,
     };
     let result = uninstall::run(&app, &apps, &options, |event| {
         print!("\r[{:>3.0}%] {:<70}", event.percent * 100.0, event.message);
@@ -177,6 +180,13 @@ fn cmd_uninstall(
     }
     if let Some(session) = &result.quarantine_session {
         println!("karantina: {session}  (silgi-cli restore {session})");
+    }
+    if result.purged_count > 0 {
+        println!(
+            "kalıcı silinen: {} öğe ({})",
+            result.purged_count,
+            human_size(Some(result.purged_bytes))
+        );
     }
     if !result.leftovers.is_empty() {
         println!("kalıntılar:");
@@ -268,7 +278,9 @@ fn main() {
         }
         "uninstall" | "remove" => {
             let Some(query) = rest.first().filter(|value| !value.starts_with("--")) else {
-                eprintln!("Kullanım: silgi-cli uninstall <uygulama> [--yes] [--quiet]");
+                eprintln!(
+                    "Kullanım: silgi-cli uninstall <uygulama> [--yes] [--quiet] [--clean|--purge-leftovers]"
+                );
                 std::process::exit(2);
             };
             let flags: Vec<&str> = rest.iter().map(|value| value.as_str()).collect();
@@ -278,7 +290,8 @@ fn main() {
                 flags.contains(&"--quiet"),
                 !flags.contains(&"--no-restore-point"),
                 flags.contains(&"--keep-leftovers"),
-                flags.contains(&"--clean"),
+                flags.contains(&"--clean") || flags.contains(&"--purge-leftovers"),
+                flags.contains(&"--purge-leftovers"),
             );
         }
         "quarantine" | "q" => cmd_quarantine(),

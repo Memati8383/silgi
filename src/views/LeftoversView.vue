@@ -13,6 +13,7 @@ const selectedAppId = ref(props.initialAppId || props.apps[0]?.id || "");
 const items = ref<JunkItem[]>([]);
 const scanning = ref(false);
 const moving = ref(false);
+const purging = ref(false);
 const error = ref("");
 const scanned = ref(false);
 const selected = ref<Set<string>>(new Set());
@@ -98,6 +99,26 @@ async function quarantine() {
     moving.value = false;
   }
 }
+
+async function purge() {
+  if (!currentApp.value || !selectedItems.value.length) return;
+  if (!window.confirm(t("leftovers.purgeConfirm", { count: selectedItems.value.length }))) return;
+  purging.value = true;
+  error.value = "";
+  try {
+    const result = await api.purgeLeftovers(currentApp.value.id, selectedItems.value);
+    await scan();
+    emit("notify", t("leftovers.purged", { count: result.removed }));
+    if (result.failed.length) {
+      error.value = result.failed.join("; ");
+    }
+  } catch (cause) {
+    error.value = friendlyError(cause);
+    emit("notify", friendlyError(cause), true);
+  } finally {
+    purging.value = false;
+  }
+}
 </script>
 
 <template>
@@ -143,8 +164,11 @@ async function quarantine() {
         </button>
         <span class="hint">{{ selected.size }} {{ t("common.selected") }}</span>
         <div class="grow" />
-        <button class="btn primary" :disabled="moving || !selected.size" @click="quarantine">
+        <button class="btn primary" :disabled="moving || purging || !selected.size" @click="quarantine">
           <Icon name="shield" /> {{ moving ? t("common.loading") : t("leftovers.quarantine") }}
+        </button>
+        <button class="btn danger" :disabled="moving || purging || !selected.size" @click="purge">
+          <Icon name="eraser" /> {{ purging ? t("common.loading") : t("leftovers.purge") }}
         </button>
       </div>
 

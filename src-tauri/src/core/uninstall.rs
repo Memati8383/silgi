@@ -228,6 +228,8 @@ where
         cancelled: false,
         quarantine_session: None,
         quarantine_count: 0,
+        purged_count: 0,
+        purged_bytes: 0,
     };
 
     emit_progress(&emit, &app.id, "prepare", "Preparing uninstall…", 0.02, false, None);
@@ -382,8 +384,21 @@ where
         || exit_code == Some(1641)
         || command_output.to_ascii_lowercase().contains("reboot required");
 
-    if options.remove_leftovers && !leftovers.is_empty() {
-        emit_progress(&emit, &app.id, "cleanup", "Moving leftovers to quarantine…", 0.9, false, None);
+    if (options.remove_leftovers || options.purge_leftovers) && !leftovers.is_empty() {
+        let purge = options.purge_leftovers;
+        emit_progress(
+            &emit,
+            &app.id,
+            "cleanup",
+            if purge {
+                "Deleting leftovers permanently…"
+            } else {
+                "Moving leftovers to quarantine…"
+            },
+            0.9,
+            false,
+            None,
+        );
         // Quarantine is reversible, so an explicit "remove leftovers" choice
         // covers every safe item found, not only the high-confidence ones.
         let selected: Vec<JunkItem> = leftovers
@@ -392,16 +407,29 @@ where
             .cloned()
             .collect();
         if !selected.is_empty() {
-            match crate::core::quarantine::quarantine(app, &selected) {
-                Ok(session) => {
-                    result.quarantine_session = Some(session.id.clone());
-                    result.quarantine_count = session.item_count;
-                    result.log.push_str(&format!(
-                        "Quarantine session {} created with {} items.\n",
-                        session.id, session.item_count
-                    ));
+            if purge {
+                let report = crate::core::quarantine::purge(app, &selected);
+                result.purged_count = report.removed;
+                result.purged_bytes = report.size_bytes;
+                result.log.push_str(&format!(
+                    "Permanently deleted {} leftovers ({} bytes).\n",
+                    report.removed, report.size_bytes
+                ));
+                for failure in &report.failed {
+                    result.log.push_str(&format!("Purge: {failure}\n"));
                 }
-                Err(error) => result.log.push_str(&format!("Quarantine: {error}\n")),
+            } else {
+                match crate::core::quarantine::quarantine(app, &selected) {
+                    Ok(session) => {
+                        result.quarantine_session = Some(session.id.clone());
+                        result.quarantine_count = session.item_count;
+                        result.log.push_str(&format!(
+                            "Quarantine session {} created with {} items.\n",
+                            session.id, session.item_count
+                        ));
+                    }
+                    Err(error) => result.log.push_str(&format!("Quarantine: {error}\n")),
+                }
             }
         }
     }

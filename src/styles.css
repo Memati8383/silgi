@@ -749,6 +749,11 @@ textarea {
   color: var(--success);
 }
 
+.banner.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .banner svg {
   width: 16px;
   height: 16px;
@@ -822,6 +827,11 @@ textarea {
   height: 15px;
   accent-color: var(--accent);
   margin: 0;
+}
+
+.check:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .check.block {
