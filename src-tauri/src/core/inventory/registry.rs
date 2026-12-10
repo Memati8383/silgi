@@ -218,18 +218,19 @@ pub fn read_registry_apps() -> Vec<AppEntry> {
     }
 
     // A registry key can be visible through more than one view on some systems.
+    let mut seen_ids = std::collections::HashSet::new();
+    result.retain(|app| seen_ids.insert(app.id.clone()));
     result.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
     result.dedup_by(|a, b| {
-        a.id == b.id
-            || (a.name.eq_ignore_ascii_case(&b.name)
-                && a.version == b.version
-                && a.publisher == b.publisher
-                && a.install_location.is_some()
-                && a.install_location == b.install_location)
+        a.name.eq_ignore_ascii_case(&b.name)
+            && a.version == b.version
+            && a.publisher == b.publisher
+            && a.install_location.is_some()
+            && a.install_location == b.install_location
     });
     result
 }

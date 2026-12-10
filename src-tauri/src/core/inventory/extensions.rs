@@ -112,7 +112,7 @@ fn read_chromium(profile: &Path, browser: &str, profile_name: &str) -> Vec<Exten
             let version_name = manifest.version.clone().unwrap_or_default();
             let replace = best
                 .as_ref()
-                .map(|(v, _, _)| version_name > *v)
+                .map(|(v, _, _)| compare_versions(&version_name, v).is_gt())
                 .unwrap_or(true);
             if replace {
                 best = Some((version_name, version.path(), manifest));
@@ -418,4 +418,25 @@ pub fn browser_processes(browser: &str) -> Vec<String> {
         .filter(|name| running.iter().any(|p| p == *name))
         .map(|name| name.to_string())
         .collect()
+}
+
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut pa = a.split('.');
+    let mut pb = b.split('.');
+    loop {
+        match (pa.next(), pb.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (sa, sb) => {
+                let sa = sa.unwrap_or("0");
+                let sb = sb.unwrap_or("0");
+                let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    _ => sa.cmp(sb),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
 }
