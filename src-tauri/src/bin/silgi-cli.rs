@@ -48,19 +48,17 @@ fn find_app<'a>(apps: &'a [AppEntry], query: &str) -> Option<&'a AppEntry> {
     let query_lower = query.to_ascii_lowercase();
     apps.iter()
         .find(|app| app.id.eq_ignore_ascii_case(query))
-        .or_else(|| {
-            apps.iter()
-                .find(|app| app.name.eq_ignore_ascii_case(query))
-        })
+        .or_else(|| apps.iter().find(|app| app.name.eq_ignore_ascii_case(query)))
         .or_else(|| {
             apps.iter()
                 .find(|app| app.name.to_ascii_lowercase().contains(&query_lower))
         })
         .or_else(|| {
-            apps.iter()
-                .find(|app| format!("{} {}", app.name, app.publisher.as_deref().unwrap_or(""))
+            apps.iter().find(|app| {
+                format!("{} {}", app.name, app.publisher.as_deref().unwrap_or(""))
                     .to_ascii_lowercase()
-                    .contains(&query_lower))
+                    .contains(&query_lower)
+            })
         })
 }
 
@@ -72,9 +70,7 @@ fn cmd_list(query: Option<&str>) {
     let cfg = settings::load();
     let apps = load_apps(&cfg);
     let query = query.map(|value| value.to_ascii_lowercase());
-    println!(
-        "{:<44} {:<10} {:<12} {}", "Ad", "Sürüm", "Boyut", "Kimlik"
-    );
+    println!("{:<44} {:<10} {:<12} Kimlik", "Ad", "Sürüm", "Boyut");
     println!("{}", "-".repeat(110));
     for app in apps {
         if let Some(query) = query.as_deref() {
@@ -116,7 +112,11 @@ fn cmd_scan(query: &str) {
     for item in items {
         println!(
             "  [{}] {:<18} {:<10} {}",
-            if item.protected { "korumalı" } else { "hazır" },
+            if item.protected {
+                "korumalı"
+            } else {
+                "hazır"
+            },
             format!("{:?}", item.kind).to_ascii_lowercase(),
             format!("{:?}", item.confidence).to_ascii_lowercase(),
             item.path
@@ -154,7 +154,10 @@ fn cmd_uninstall(
         let _ = io::stdout().flush();
         let mut answer = String::new();
         io::stdin().read_line(&mut answer).ok();
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "e" | "y" | "evet" | "yes") {
+        if !matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "e" | "y" | "evet" | "yes"
+        ) {
             println!("İptal edildi.");
             return;
         }
@@ -191,7 +194,11 @@ fn cmd_uninstall(
     if !result.leftovers.is_empty() {
         println!("kalıntılar:");
         for item in &result.leftovers {
-            println!("  {:<18} {}", format!("{:?}", item.kind).to_ascii_lowercase(), item.path);
+            println!(
+                "  {:<18} {}",
+                format!("{:?}", item.kind).to_ascii_lowercase(),
+                item.path
+            );
         }
     }
     if !result.log.trim().is_empty() {
@@ -212,7 +219,11 @@ fn cmd_quarantine() {
             session.app_name,
             session.item_count,
             human_size(Some(session.size_bytes)),
-            if session.restored { "geri yüklendi" } else { "" }
+            if session.restored {
+                "geri yüklendi"
+            } else {
+                ""
+            }
         );
     }
 }
@@ -251,7 +262,11 @@ fn cmd_info() {
     println!("Silgi CLI {}", env!("CARGO_PKG_VERSION"));
     println!(
         "yönetici : {}",
-        if safety::is_elevated() { "evet" } else { "hayır" }
+        if safety::is_elevated() {
+            "evet"
+        } else {
+            "hayır"
+        }
     );
     println!("veri     : {}", paths::data_dir().display());
     println!("dil      : {}", settings.language);

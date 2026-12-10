@@ -5,6 +5,7 @@ import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import { formatBytes, formatDate, kindLabel } from "../format";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 
 const props = defineProps<{ quarantineDays: number }>();
 const emit = defineEmits<{ notify: [text: string, error?: boolean] }>();
@@ -109,17 +110,18 @@ async function prune() {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 4" :key="index" class="skeleton" style="height: 74px" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="shield" /></div>
-      <div class="empty-title">{{ t("quarantine.empty") }}</div>
-      <div class="empty-text">{{ t("quarantine.subtitle") }}</div>
-    </div>
-
-    <div v-else class="list">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="shield"
+      :empty-title="t('quarantine.empty')"
+      :skeletons="4"
+      :skeleton-height="74"
+    >
+      <template #empty>
+        <div class="empty-text">{{ t("quarantine.subtitle") }}</div>
+      </template>
+      <div class="list">
       <div v-for="session in filtered" :key="session.id" class="card" style="padding: 0">
         <div class="row interactive" style="box-shadow: none; background: transparent" @click="toggle(session.id)">
           <div class="app-icon fallback" style="font-size: 12px"><Icon name="shield" /></div>
@@ -128,6 +130,14 @@ async function prune() {
               {{ session.appName }}
               <span v-if="session.restored" class="badge success" style="margin-left: 6px">
                 {{ t("quarantine.restored") }}
+              </span>
+              <span
+                v-if="session.errors?.length"
+                class="badge warning"
+                style="margin-left: 6px"
+                :title="session.errors.join('\n')"
+              >
+                {{ t("quarantine.partial", { count: session.errors.length }) }}
               </span>
             </div>
             <div class="row-sub">
@@ -165,7 +175,8 @@ async function prune() {
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ListState>
 
     <Teleport to="body">
       <div v-if="warnings.length" class="overlay" @mousedown.self="warnings = []">

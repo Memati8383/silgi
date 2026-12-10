@@ -3,7 +3,9 @@ import { computed, onMounted, ref } from "vue";
 import type { PackageEntry } from "../api";
 import { api, friendlyError } from "../api";
 import { t } from "../i18n";
+import { useDialog } from "../composables/useDialog";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 
 const emit = defineEmits<{ notify: [text: string, error?: boolean] }>();
 
@@ -14,6 +16,9 @@ const search = ref("");
 const managerFilter = ref("all");
 const busy = ref<string | null>(null);
 const log = ref<{ title: string; text: string } | null>(null);
+const logEl = ref<HTMLElement | null>(null);
+
+useDialog(logEl, () => (log.value = null));
 
 onMounted(load);
 
@@ -94,19 +99,17 @@ async function uninstall(item: PackageEntry) {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 5" :key="index" class="skeleton" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="packages" /></div>
-      <div class="empty-title">{{ t("packages.empty") }}</div>
-    </div>
-
-    <table v-else class="table">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="packages"
+      :empty-title="t('packages.empty')"
+      :skeletons="5"
+    >
+      <table class="table">
       <thead>
         <tr>
-          <th>{{ t("common.search") }}</th>
+          <th>{{ t("common.name") }}</th>
           <th>{{ t("packages.manager") }}</th>
           <th>{{ t("common.version") }}</th>
           <th class="right">{{ t("common.actions") }}</th>
@@ -127,11 +130,12 @@ async function uninstall(item: PackageEntry) {
           </td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </ListState>
 
     <Teleport to="body">
       <div v-if="log" class="overlay" @mousedown.self="log = null">
-        <div class="dialog">
+        <div ref="logEl" class="dialog" role="dialog" aria-modal="true" :aria-label="log.title" tabindex="-1">
           <div class="dialog-head">
             <div class="grow">
               <h2 class="dialog-title">{{ log.title }}</h2>

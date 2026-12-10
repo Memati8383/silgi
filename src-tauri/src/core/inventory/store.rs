@@ -75,7 +75,10 @@ pub fn read_store_apps() -> Vec<AppEntry> {
             .unwrap_or_else(|| package.name.clone());
 
         let id_key = if family.is_empty() {
-            package.package_full_name.clone().unwrap_or_else(|| package.name.clone())
+            package
+                .package_full_name
+                .clone()
+                .unwrap_or_else(|| package.name.clone())
         } else {
             family.clone()
         };
@@ -115,6 +118,10 @@ pub fn read_store_apps() -> Vec<AppEntry> {
             tags: vec!["store".into(), "msix".into()],
         });
     }
-    result.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    result.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     result
 }

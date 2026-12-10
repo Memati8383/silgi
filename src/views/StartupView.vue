@@ -4,6 +4,7 @@ import type { StartupEntry, StartupKind } from "../api";
 import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 
 defineProps<{ elevated: boolean }>();
@@ -98,16 +99,14 @@ async function toggle(entry: StartupEntry) {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 6" :key="index" class="skeleton" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="startup" /></div>
-      <div class="empty-title">{{ t("common.empty") }}</div>
-    </div>
-
-    <div v-else class="list">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="startup"
+      :empty-title="t('common.empty')"
+      :skeletons="6"
+    >
+      <div class="list">
       <div v-for="entry in filtered" :key="entry.id" class="row">
         <div class="app-icon fallback" style="font-size: 12px">
           <Icon :name="entry.kind === 'service' ? 'settings' : entry.kind === 'task' ? 'updates' : 'startup'" />
@@ -140,6 +139,7 @@ async function toggle(entry: StartupEntry) {
           />
         </div>
       </div>
-    </div>
+      </div>
+    </ListState>
   </div>
 </template>

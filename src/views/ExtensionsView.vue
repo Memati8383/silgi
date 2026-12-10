@@ -4,6 +4,7 @@ import type { ExtensionEntry } from "../api";
 import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
 
 const emit = defineEmits<{ notify: [text: string, error?: boolean] }>();
@@ -99,17 +100,17 @@ async function toggle(extension: ExtensionEntry) {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 6" :key="index" class="skeleton" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="extensions" /></div>
-      <div class="empty-title">{{ t("common.empty") }}</div>
-      <div class="empty-text">{{ t("extensions.subtitle") }}</div>
-    </div>
-
-    <div v-else class="list">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="extensions"
+      :empty-title="t('common.empty')"
+      :skeletons="6"
+    >
+      <template #empty>
+        <div class="empty-text">{{ t("extensions.subtitle") }}</div>
+      </template>
+      <div class="list">
       <div v-for="extension in filtered" :key="extension.id" class="row">
         <div class="app-icon fallback" style="font-size: 12px">
           <Icon name="extensions" />
@@ -137,6 +138,7 @@ async function toggle(extension: ExtensionEntry) {
           />
         </div>
       </div>
-    </div>
+      </div>
+    </ListState>
   </div>
 </template>

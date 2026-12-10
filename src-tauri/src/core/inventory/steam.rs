@@ -2,8 +2,8 @@ use crate::core::models::{AppEntry, AppSource, InstallerKind};
 use regex::Regex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use winreg::enums::*;
 use winreg::RegKey;
+use winreg::enums::*;
 
 fn unescape_vdf(value: &str) -> String {
     value.replace("\\\\", "\\").replace("\\\"", "\"")
@@ -26,26 +26,23 @@ fn first_value(pairs: &[(String, String)], key: &str) -> Option<String> {
 }
 
 fn steam_install_path() -> Option<PathBuf> {
-    if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
-        r"Software\Valve\Steam",
-        KEY_READ,
-    ) {
-        if let Ok(path) = key.get_value::<String, _>("SteamPath") {
-            let path = PathBuf::from(path);
-            if path.exists() {
-                return Some(path);
-            }
+    if let Ok(key) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Valve\Steam", KEY_READ)
+        && let Ok(path) = key.get_value::<String, _>("SteamPath")
+    {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Some(path);
         }
     }
     if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
         r"SOFTWARE\WOW6432Node\Valve\Steam",
         KEY_READ | KEY_WOW64_64KEY,
-    ) {
-        if let Ok(path) = key.get_value::<String, _>("InstallPath") {
-            let path = PathBuf::from(path);
-            if path.exists() {
-                return Some(path);
-            }
+    ) && let Ok(path) = key.get_value::<String, _>("InstallPath")
+    {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Some(path);
         }
     }
     let fallback = PathBuf::from(r"C:\Program Files (x86)\Steam");
@@ -99,8 +96,7 @@ pub fn read_steam_apps() -> Vec<AppEntry> {
                 continue;
             };
             let install_dir = first_value(&pairs, "installdir").unwrap_or_default();
-            let size = first_value(&pairs, "SizeOnDisk")
-                .and_then(|v| v.parse::<u64>().ok());
+            let size = first_value(&pairs, "SizeOnDisk").and_then(|v| v.parse::<u64>().ok());
             let location = if install_dir.is_empty() {
                 None
             } else {
@@ -146,6 +142,10 @@ pub fn read_steam_apps() -> Vec<AppEntry> {
         }
     }
 
-    result.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    result.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     result
 }

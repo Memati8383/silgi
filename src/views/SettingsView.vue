@@ -68,12 +68,6 @@ async function prune() {
       <div class="section-title">{{ t("settings.behavior") }}</div>
       <div class="toggle-row">
         <div class="toggle-text">
-          <div class="toggle-title">{{ t("settings.confirmUninstall") }}</div>
-        </div>
-        <ToggleSwitch :model-value="form.confirmUninstall" @update:model-value="set('confirmUninstall', $event)" />
-      </div>
-      <div class="toggle-row">
-        <div class="toggle-text">
           <div class="toggle-title">{{ t("settings.createRestorePoint") }}</div>
         </div>
         <ToggleSwitch :model-value="form.createRestorePoint" @update:model-value="set('createRestorePoint', $event)" />
@@ -128,6 +122,16 @@ async function prune() {
           />
           <button class="btn" @click="prune">{{ t("settings.pruneNow") }}</button>
         </div>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-text">
+          <div class="toggle-title">{{ t("settings.autoPrune") }}</div>
+          <div class="toggle-desc">{{ t("settings.autoPruneDesc") }}</div>
+        </div>
+        <ToggleSwitch
+          :model-value="form.autoPruneQuarantine"
+          @update:model-value="set('autoPruneQuarantine', $event)"
+        />
       </div>
       <div class="field">
         <div>

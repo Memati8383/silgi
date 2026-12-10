@@ -71,10 +71,7 @@ pub fn build_plan(app: &AppEntry, all_apps: &[AppEntry], settings: &Settings) ->
         } else if let Some(string) = app.uninstall_string.as_deref() {
             method = UninstallMethod::Command;
             let converted = if string.to_ascii_lowercase().contains("msiexec") {
-                string
-                    .replace("/I", "/X")
-                    .replace("/i", "/x")
-                    .to_string()
+                string.replace("/I", "/X").replace("/i", "/x").to_string()
             } else {
                 string.to_string()
             };
@@ -98,7 +95,8 @@ pub fn build_plan(app: &AppEntry, all_apps: &[AppEntry], settings: &Settings) ->
     }
 
     if command.is_none() && method == UninstallMethod::None {
-        warnings.push("No uninstaller is registered for this application. Use force cleanup.".into());
+        warnings
+            .push("No uninstaller is registered for this application. Use force cleanup.".into());
     }
     if app.is_protected {
         warnings.push("This entry is marked protected by Windows or by Silgi.".into());
@@ -125,8 +123,15 @@ pub fn build_plan(app: &AppEntry, all_apps: &[AppEntry], settings: &Settings) ->
     }
 }
 
-fn emit_progress<F>(emit: &F, app_id: &str, stage: &str, message: &str, percent: f64, done: bool, error: Option<String>)
-where
+fn emit_progress<F>(
+    emit: &F,
+    app_id: &str,
+    stage: &str,
+    message: &str,
+    percent: f64,
+    done: bool,
+    error: Option<String>,
+) where
     F: Fn(ProgressEvent),
 {
     emit(ProgressEvent {
@@ -141,8 +146,10 @@ where
 
 fn create_restore_point() -> Result<()> {
     let script = r#"Checkpoint-Computer -Description 'Silgi uninstall' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; 'ok'"#;
-    let output = crate::core::util::powershell(script)?;
-    if output.to_ascii_lowercase().contains("error") {
+    // `-ErrorAction Stop` makes a failure a terminating error, which PowerShell
+    // reports as a non-zero exit code — the only language-independent signal.
+    let (code, output) = crate::core::util::powershell_code(script)?;
+    if code != 0 {
         anyhow::bail!("{output}");
     }
     Ok(())
@@ -177,10 +184,8 @@ fn run_store_removal(app: &AppEntry) -> Result<String> {
         "Remove-AppxPackage -Package '{}' -ErrorAction Stop; 'ok'",
         full_name.replace('\'', "''")
     );
-    let output = crate::core::util::powershell(&script)?;
-    if !output.to_ascii_lowercase().contains("ok")
-        && !output.trim().is_empty()
-    {
+    let (code, output) = crate::core::util::powershell_code(&script)?;
+    if code != 0 {
         anyhow::bail!("{output}");
     }
     Ok(output)
@@ -197,9 +202,7 @@ fn store_package_present(family: &str) -> bool {
 }
 
 fn run_feature_removal(app: &AppEntry) -> Result<String> {
-    let name = app
-        .name
-        .as_str();
+    let name = app.name.as_str();
     let script = format!(
         "Disable-WindowsOptionalFeature -Online -FeatureName '{}' -NoRestart -ErrorAction Stop | Select-Object -ExpandProperty RestartNeeded",
         name.replace('\'', "''")
@@ -232,32 +235,72 @@ where
         purged_bytes: 0,
     };
 
-    emit_progress(&emit, &app.id, "prepare", "Preparing uninstall…", 0.02, false, None);
+    emit_progress(
+        &emit,
+        &app.id,
+        "prepare",
+        "Preparing uninstall…",
+        0.02,
+        false,
+        None,
+    );
 
     if options.create_restore_point {
-        emit_progress(&emit, &app.id, "restore_point", "Creating a restore point…", 0.08, false, None);
+        emit_progress(
+            &emit,
+            &app.id,
+            "restore_point",
+            "Creating a restore point…",
+            0.08,
+            false,
+            None,
+        );
         if let Err(error) = create_restore_point() {
             result.log.push_str(&format!("Restore point: {error}\n"));
         }
     }
 
-    let plan = build_plan(app, all_apps, &Settings {
-        quiet_by_default: options.quiet,
-        scan_leftovers: false,
-        ..Settings::default()
-    });
+    let plan = build_plan(
+        app,
+        all_apps,
+        &Settings {
+            quiet_by_default: options.quiet,
+            scan_leftovers: false,
+            ..Settings::default()
+        },
+    );
 
     let mut command_output = String::new();
     let mut exit_code = None;
+    // A terminated uninstaller must never be classified as a success: the
+    // timeout path returns exit code -1, and `exit_ok` below has to know that
+    // the process was killed rather than finished.
+    let mut timed_out = false;
 
     match plan.method {
         UninstallMethod::Store => {
-            emit_progress(&emit, &app.id, "uninstall", "Removing Microsoft Store package…", 0.2, false, None);
+            emit_progress(
+                &emit,
+                &app.id,
+                "uninstall",
+                "Removing Microsoft Store package…",
+                0.2,
+                false,
+                None,
+            );
             match run_store_removal(app) {
                 Ok(output) => command_output.push_str(&output),
                 Err(error) => {
                     result.message = error.to_string();
-                    emit_progress(&emit, &app.id, "uninstall", &result.message, 1.0, true, Some(result.message.clone()));
+                    emit_progress(
+                        &emit,
+                        &app.id,
+                        "uninstall",
+                        &result.message,
+                        1.0,
+                        true,
+                        Some(result.message.clone()),
+                    );
                     return result;
                 }
             }
@@ -267,18 +310,35 @@ where
             let url = format!("steam://uninstall/{id}");
             let _ = crate::core::util::open_url(&url);
             result.status = "success".into();
-            result.message = "Steam was asked to uninstall the game. Complete the removal in Steam.".into();
+            result.message =
+                "Steam was asked to uninstall the game. Complete the removal in Steam.".into();
             result.removed_entry = true;
             emit_progress(&emit, &app.id, "done", &result.message, 1.0, true, None);
             return result;
         }
         UninstallMethod::WindowsFeature => {
-            emit_progress(&emit, &app.id, "uninstall", "Disabling Windows feature…", 0.2, false, None);
+            emit_progress(
+                &emit,
+                &app.id,
+                "uninstall",
+                "Disabling Windows feature…",
+                0.2,
+                false,
+                None,
+            );
             match run_feature_removal(app) {
                 Ok(output) => command_output.push_str(&output),
                 Err(error) => {
                     result.message = error.to_string();
-                    emit_progress(&emit, &app.id, "uninstall", &result.message, 1.0, true, Some(result.message.clone()));
+                    emit_progress(
+                        &emit,
+                        &app.id,
+                        "uninstall",
+                        &result.message,
+                        1.0,
+                        true,
+                        Some(result.message.clone()),
+                    );
                     return result;
                 }
             }
@@ -291,21 +351,39 @@ where
                 .unwrap_or(&app.name)
                 .to_string();
             let command = format!("wusa.exe /uninstall /kb:{kb} /quiet /norestart");
-            emit_progress(&emit, &app.id, "uninstall", "Removing Windows update…", 0.2, false, None);
+            emit_progress(
+                &emit,
+                &app.id,
+                "uninstall",
+                "Removing Windows update…",
+                0.2,
+                false,
+                None,
+            );
             match run_command_line(&command, None, true, Duration::from_secs(600)) {
                 Ok(outcome) => {
                     exit_code = Some(outcome.exit_code);
+                    timed_out = outcome.timed_out;
                     command_output.push_str(&outcome.output);
                 }
                 Err(error) => {
                     result.message = error.to_string();
-                    emit_progress(&emit, &app.id, "uninstall", &result.message, 1.0, true, Some(result.message.clone()));
+                    emit_progress(
+                        &emit,
+                        &app.id,
+                        "uninstall",
+                        &result.message,
+                        1.0,
+                        true,
+                        Some(result.message.clone()),
+                    );
                     return result;
                 }
             }
         }
         UninstallMethod::None => {
-            result.message = "No uninstaller is registered. Use force cleanup after reviewing leftovers.".into();
+            result.message =
+                "No uninstaller is registered. Use force cleanup after reviewing leftovers.".into();
             result.leftovers = if options.scan_leftovers {
                 junk::scan_leftovers(app, all_apps)
             } else {
@@ -320,7 +398,15 @@ where
                 result.message = "Uninstall command is missing".into();
                 return result;
             };
-            emit_progress(&emit, &app.id, "uninstall", "Running the application's uninstaller…", 0.2, false, None);
+            emit_progress(
+                &emit,
+                &app.id,
+                "uninstall",
+                "Running the application's uninstaller…",
+                0.2,
+                false,
+                None,
+            );
             let workdir = app.install_location.as_deref().map(PathBuf::from);
             match run_command_line(
                 command,
@@ -330,59 +416,91 @@ where
             ) {
                 Ok(outcome) => {
                     exit_code = Some(outcome.exit_code);
+                    timed_out = outcome.timed_out;
                     command_output.push_str(&outcome.output);
                     if outcome.timed_out {
-                        result.log.push_str("The uninstaller timed out and was terminated.\n");
+                        result
+                            .log
+                            .push_str("The uninstaller timed out and was terminated.\n");
                     }
                 }
                 Err(error) => {
                     result.message = error.to_string();
-                    emit_progress(&emit, &app.id, "uninstall", &result.message, 1.0, true, Some(result.message.clone()));
+                    emit_progress(
+                        &emit,
+                        &app.id,
+                        "uninstall",
+                        &result.message,
+                        1.0,
+                        true,
+                        Some(result.message.clone()),
+                    );
                     return result;
                 }
             }
         }
     }
 
-    emit_progress(&emit, &app.id, "verify", "Verifying the removal…", 0.7, false, None);
+    emit_progress(
+        &emit,
+        &app.id,
+        "verify",
+        "Verifying the removal…",
+        0.7,
+        false,
+        None,
+    );
     let mut removed = !registry_entry_exists(app);
-    if app.source == crate::core::models::AppSource::Store {
-        if let Some(family) = app.package_family_name.as_deref() {
-            removed = !store_package_present(family);
-        }
+    if app.source == crate::core::models::AppSource::Store
+        && let Some(family) = app.package_family_name.as_deref()
+    {
+        removed = !store_package_present(family);
     }
 
     let leftovers = if options.scan_leftovers {
-        emit_progress(&emit, &app.id, "scan", "Scanning for leftovers…", 0.82, false, None);
+        emit_progress(
+            &emit,
+            &app.id,
+            "scan",
+            "Scanning for leftovers…",
+            0.82,
+            false,
+            None,
+        );
         let mut items = junk::scan_leftovers(app, all_apps);
-        if !removed {
-            if let Some(path) = app.registry_path.as_deref() {
-                items.push(JunkItem {
-                    id: format!("junk:{}", short_hash(&format!("{}|uninstall-key", app.id))),
-                    kind: JunkKind::RegKey,
-                    path: path.to_string(),
-                    display_name: app.name.clone(),
-                    size_bytes: None,
-                    evidence: "uninstall_key".into(),
-                    confidence: Confidence::High,
-                    selected: true,
-                    protected: false,
-                    reason: "The uninstaller did not remove its own registry entry".into(),
-                });
-            }
+        if !removed && let Some(path) = app.registry_path.as_deref() {
+            items.push(JunkItem {
+                id: format!("junk:{}", short_hash(&format!("{}|uninstall-key", app.id))),
+                kind: JunkKind::RegKey,
+                path: path.to_string(),
+                display_name: app.name.clone(),
+                size_bytes: None,
+                evidence: "uninstall_key".into(),
+                confidence: Confidence::High,
+                selected: true,
+                protected: false,
+                reason: "The uninstaller did not remove its own registry entry".into(),
+            });
         }
         items
     } else {
         Vec::new()
     };
 
-    let exit_ok = exit_code.map(|code| code == 0 || code == 3010 || code == 1641).unwrap_or(true);
+    // A killed process reports -1; treat any timeout as failure regardless of
+    // the exit code so the result is never "success: exited with code 0".
+    let exit_ok = !timed_out
+        && exit_code
+            .map(|code| code == 0 || code == 3010 || code == 1641)
+            .unwrap_or(true);
     result.exit_code = exit_code;
     result.removed_entry = removed;
     result.leftovers = leftovers.clone();
     result.reboot_required = exit_code == Some(3010)
         || exit_code == Some(1641)
-        || command_output.to_ascii_lowercase().contains("reboot required");
+        || command_output
+            .to_ascii_lowercase()
+            .contains("reboot required");
 
     if (options.remove_leftovers || options.purge_leftovers) && !leftovers.is_empty() {
         let purge = options.purge_leftovers;
@@ -461,4 +579,145 @@ where
 #[allow(dead_code)]
 fn ensure_inventory() -> Vec<AppEntry> {
     inventory::list_apps(&Settings::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leftover scanning hits the registry and disk; the plan tests only care
+    /// about how a command is built, so it stays off.
+    fn quiet_settings() -> Settings {
+        Settings {
+            scan_leftovers: false,
+            ..Settings::default()
+        }
+    }
+
+    fn app(installer: InstallerKind) -> AppEntry {
+        AppEntry {
+            id: "test-app".into(),
+            name: "Test App".into(),
+            installer,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn silent_switches_are_not_duplicated() {
+        assert_eq!(
+            add_silent_switches("setup.exe", InstallerKind::Inno),
+            "setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+        );
+        assert_eq!(
+            add_silent_switches("setup.exe", InstallerKind::Nsis),
+            "setup.exe /S"
+        );
+        // Already silent: left alone.
+        assert_eq!(
+            add_silent_switches("setup.exe /S", InstallerKind::Nsis),
+            "setup.exe /S"
+        );
+        assert_eq!(
+            add_silent_switches("setup.exe /VERYSILENT", InstallerKind::Inno),
+            "setup.exe /VERYSILENT"
+        );
+        assert_eq!(
+            add_silent_switches("setup.exe /qn", InstallerKind::Msi),
+            "setup.exe /qn"
+        );
+        // Unknown installer type: never guess a switch.
+        assert_eq!(
+            add_silent_switches("setup.exe", InstallerKind::Unknown),
+            "setup.exe"
+        );
+    }
+
+    #[test]
+    fn msi_command_targets_the_product_code() {
+        assert_eq!(
+            msi_command("{GUID-1234}", true),
+            "msiexec.exe /x {GUID-1234} /qn /norestart"
+        );
+        assert_eq!(
+            msi_command("{GUID-1234}", false),
+            "msiexec.exe /x {GUID-1234} /qb /norestart"
+        );
+    }
+
+    #[test]
+    fn app_without_uninstaller_plans_force_cleanup() {
+        let plan = build_plan(&app(InstallerKind::Unknown), &[], &quiet_settings());
+        assert_eq!(plan.method, UninstallMethod::None);
+        assert!(plan.command.is_none());
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("force cleanup")),
+            "the user must be told there is no uninstaller: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn protected_apps_carry_a_warning() {
+        let mut target = app(InstallerKind::Inno);
+        target.is_protected = true;
+        target.uninstall_string = Some("setup.exe".into());
+        let plan = build_plan(&target, &[], &quiet_settings());
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("protected")),
+            "protected entries must be flagged: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn msi_without_product_code_falls_back_to_the_uninstall_string() {
+        let mut target = app(InstallerKind::Msi);
+        target.uninstall_string = Some("msiexec.exe /I{GUID} /qn".into());
+        let plan = build_plan(&target, &[], &quiet_settings());
+        assert_eq!(plan.method, UninstallMethod::Command);
+        let command = plan.command.expect("a command must be built");
+        // /I would reinstall; it must be rewritten to /X.
+        assert!(!command.contains("/I{"), "install switch leaked: {command}");
+        assert!(
+            command.to_ascii_lowercase().contains("/x{"),
+            "expected /x: {command}"
+        );
+    }
+
+    #[test]
+    fn non_quiet_plans_keep_the_original_command() {
+        let mut target = app(InstallerKind::Inno);
+        target.uninstall_string = Some("setup.exe".into());
+        let settings = Settings {
+            quiet_by_default: false,
+            scan_leftovers: false,
+            ..Settings::default()
+        };
+        let plan = build_plan(&target, &[], &settings);
+        assert_eq!(plan.command.as_deref(), Some("setup.exe"));
+    }
+
+    #[test]
+    fn quiet_prefers_the_vendor_quiet_string() {
+        let mut target = app(InstallerKind::Unknown);
+        target.uninstall_string = Some("setup.exe".into());
+        target.quiet_uninstall_string = Some("setup.exe --quiet".into());
+        let plan = build_plan(&target, &[], &quiet_settings());
+        assert_eq!(plan.command.as_deref(), Some("setup.exe --quiet"));
+    }
+
+    #[test]
+    fn steam_apps_plan_a_steam_protocol_command() {
+        let mut target = app(InstallerKind::Steam);
+        target.source = crate::core::models::AppSource::Steam;
+        target.id = "steam:12345".into();
+        let plan = build_plan(&target, &[], &quiet_settings());
+        assert_eq!(plan.method, UninstallMethod::Steam);
+        assert!(
+            plan.command
+                .as_deref()
+                .is_some_and(|c| c.contains("steam://uninstall/12345"))
+        );
+    }
 }

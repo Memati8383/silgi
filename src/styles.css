@@ -3,6 +3,15 @@
   --accent: #0f6cbd;
   --accent-strong: #115ea3;
   --accent-soft: rgba(15, 108, 189, 0.12);
+  /* Solid fills that carry white text. Kept separate from --accent so the
+     accent can stay light enough for focus rings and links on dark surfaces
+     while button labels still clear WCAG AA (4.5:1). */
+  --accent-fill: #0f6cbd;
+  --accent-fill-hover: #115ea3;
+  --danger-fill: #b42318;
+  --danger-fill-hover: #941c13;
+  /* Accent colour used as *text* on a soft background (badges). */
+  --accent-text: #0f6cbd;
   --bg: #f3f3f3;
   --bg-glow: radial-gradient(1200px 600px at 85% -10%, rgba(15, 108, 189, 0.12), transparent 60%),
     radial-gradient(900px 500px at -10% 110%, rgba(120, 90, 200, 0.08), transparent 55%);
@@ -36,6 +45,13 @@
   --accent: #479ef5;
   --accent-strong: #62abf5;
   --accent-soft: rgba(71, 158, 245, 0.16);
+  /* White on #479ef5 is only 2.8:1 and white on #ff8a80 is 2.3:1, so solid
+     buttons use deeper fills: 4.9:1 and 5.7:1 respectively. */
+  --accent-fill: #1a6fd4;
+  --accent-fill-hover: #1558b0;
+  --danger-fill: #c42b1c;
+  --danger-fill-hover: #a42318;
+  --accent-text: #8ec8ff;
   --bg: #1b1b1f;
   --bg-glow: radial-gradient(1200px 600px at 85% -10%, rgba(71, 158, 245, 0.14), transparent 60%),
     radial-gradient(900px 500px at -10% 110%, rgba(150, 110, 220, 0.1), transparent 55%);
@@ -381,6 +397,26 @@ textarea {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.search-kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  font-family: inherit;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  pointer-events: none;
+}
+
+.search-box input:not(:placeholder-shown) ~ .search-kbd,
+.search-box input:focus ~ .search-kbd {
+  display: none;
+}
+
 .chips {
   display: flex;
   align-items: center;
@@ -465,20 +501,24 @@ textarea {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: #fff;
   box-shadow: 0 4px 12px var(--accent-soft);
 }
 
 .btn.primary:hover {
-  background: var(--accent-strong);
+  background: var(--accent-fill-hover);
 }
 
 .btn.danger {
-  background: var(--danger);
+  background: var(--danger-fill);
   border-color: transparent;
   color: #fff;
+}
+
+.btn.danger:hover {
+  background: var(--danger-fill-hover);
 }
 
 .btn.ghost {
@@ -560,6 +600,41 @@ textarea {
   cursor: pointer;
 }
 
+/* Keyboard users must always see where they are; mouse users never see it. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.overlay :focus-visible {
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.row-check {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .app-icon {
   width: 34px;
   height: 34px;
@@ -638,7 +713,7 @@ textarea {
 
 .badge.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .badge.success {

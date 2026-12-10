@@ -247,6 +247,11 @@ pub struct QuarantineSession {
     pub size_bytes: u64,
     pub restored: bool,
     pub items: Vec<QuarantineItem>,
+    /// Items that could not be moved. Recorded instead of failing the whole
+    /// session: the rest of the batch really was quarantined and must stay
+    /// visible and restorable. `default` keeps old manifests readable.
+    #[serde(default)]
+    pub errors: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -335,7 +340,6 @@ pub struct PackageEntry {
 pub struct Settings {
     pub language: String,
     pub theme: String,
-    pub confirm_uninstall: bool,
     pub create_restore_point: bool,
     pub scan_leftovers: bool,
     pub quiet_by_default: bool,
@@ -343,6 +347,10 @@ pub struct Settings {
     pub include_portable: bool,
     pub include_hidden: bool,
     pub quarantine_days: u32,
+    /// Delete quarantine sessions older than `quarantine_days` automatically
+    /// on startup instead of waiting for a manual prune.
+    #[serde(default)]
+    pub auto_prune_quarantine: bool,
 }
 
 impl Default for Settings {
@@ -350,7 +358,6 @@ impl Default for Settings {
         Self {
             language: "tr".into(),
             theme: "system".into(),
-            confirm_uninstall: true,
             create_restore_point: true,
             scan_leftovers: true,
             quiet_by_default: true,
@@ -358,6 +365,9 @@ impl Default for Settings {
             include_portable: true,
             include_hidden: false,
             quarantine_days: 30,
+            // Quarantined files are real bytes on disk and were meant to be a
+            // safety net, not a second copy of every uninstalled program.
+            auto_prune_quarantine: true,
         }
     }
 }

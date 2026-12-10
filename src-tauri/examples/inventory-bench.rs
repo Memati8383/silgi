@@ -1,4 +1,6 @@
-use silgi_lib::core::inventory::{extensions, features, packages, portable, registry, steam, store};
+use silgi_lib::core::inventory::{
+    extensions, features, packages, portable, registry, steam, store,
+};
 use silgi_lib::core::models::Settings;
 use silgi_lib::core::{icons, startup};
 use std::time::Instant;
@@ -6,7 +8,10 @@ use std::time::Instant;
 fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let value = f();
-    println!("{label:<24} {:>8.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "{label:<24} {:>8.1} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     value
 }
 
@@ -84,13 +89,13 @@ fn main() {
     let startup_entries = timed("startup", startup::list_startup);
     println!("  startup entries: {}", startup_entries.len());
 
-    let feature_entries = timed("features", || features::list_features());
+    let feature_entries = timed("features", features::list_features);
     println!(
         "  feature entries: {}",
         feature_entries.map(|items| items.len()).unwrap_or(0)
     );
 
-    let update_entries = timed("updates", || features::list_updates());
+    let update_entries = timed("updates", features::list_updates);
     println!(
         "  update entries: {}",
         update_entries.map(|items| items.len()).unwrap_or(0)

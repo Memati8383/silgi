@@ -5,14 +5,14 @@ use base64::Engine;
 use image::{ImageFormat, RgbaImage};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use windows::core::HSTRING;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HGDIOBJ, ReleaseDC,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo};
+use windows::core::HSTRING;
 
 fn expand_env(input: &str) -> String {
     let Ok(re) = regex::Regex::new(r"%([^%]+)%") else {
@@ -67,14 +67,16 @@ fn icon_to_png(path: &Path) -> Option<Vec<u8>> {
                 let width = bitmap.bmWidth as u32;
                 let height = bitmap.bmHeight as u32;
                 let mut buffer = vec![0u8; (width * height * 4) as usize];
-                let mut bitmap_info = BITMAPINFO::default();
-                bitmap_info.bmiHeader = BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width as i32,
-                    biHeight: -(height as i32),
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
+                let mut bitmap_info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width as i32,
+                        biHeight: -(height as i32),
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
                 let lines = GetDIBits(
@@ -87,8 +89,8 @@ fn icon_to_png(path: &Path) -> Option<Vec<u8>> {
                     DIB_RGB_COLORS,
                 );
                 if lines > 0 {
-                    let has_alpha = buffer.chunks_exact(4).any(|pixel| pixel[3] != 0);
-                    for pixel in buffer.chunks_exact_mut(4) {
+                    let has_alpha = buffer.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
+                    for pixel in buffer.as_chunks_mut::<4>().0 {
                         let b = pixel[0];
                         let g = pixel[1];
                         let r = pixel[2];

@@ -1,5 +1,5 @@
 use crate::core::paths;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,10 +57,8 @@ where
     T: Serialize + DeserializeOwned,
     F: FnOnce() -> T,
 {
-    if !force {
-        if let Some(value) = read_value(name, ttl_secs) {
-            return value;
-        }
+    if !force && let Some(value) = read_value(name, ttl_secs) {
+        return value;
     }
 
     let value = build();
@@ -75,10 +73,8 @@ where
     T: Serialize + DeserializeOwned,
     F: FnOnce() -> Result<T, E>,
 {
-    if !force {
-        if let Some(value) = read_value(name, ttl_secs) {
-            return Ok(value);
-        }
+    if !force && let Some(value) = read_value(name, ttl_secs) {
+        return Ok(value);
     }
 
     let result = build();

@@ -4,8 +4,8 @@ use crate::core::util::short_hash;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use winreg::enums::*;
 use winreg::RegKey;
+use winreg::enums::*;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct DisabledStartup {
@@ -39,11 +39,7 @@ fn read_disabled() -> Vec<DisabledStartup> {
 }
 
 fn write_disabled(items: &[DisabledStartup]) -> Result<()> {
-    std::fs::write(
-        paths::disabled_startup_path(),
-        serde_json::to_string_pretty(items)?,
-    )?;
-    Ok(())
+    crate::core::util::write_json_atomic(&paths::disabled_startup_path(), &items)
 }
 
 fn open_registry(key: &str) -> Option<RegKey> {
@@ -57,7 +53,12 @@ fn open_registry(key: &str) -> Option<RegKey> {
         .ok()
 }
 
-fn read_run_key(key: &str, location: &str, disabled: &[DisabledStartup], out: &mut Vec<StartupEntry>) {
+fn read_run_key(
+    key: &str,
+    location: &str,
+    disabled: &[DisabledStartup],
+    out: &mut Vec<StartupEntry>,
+) {
     let Some(root) = open_registry(key) else {
         return;
     };
@@ -85,10 +86,22 @@ fn read_run_key(key: &str, location: &str, disabled: &[DisabledStartup], out: &m
 
 fn scan_registry(out: &mut Vec<StartupEntry>, disabled: &[DisabledStartup]) {
     let locations = [
-        (r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "HKCU Run"),
-        (r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce", "HKCU RunOnce"),
-        (r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run", "HKLM Run"),
-        (r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce", "HKLM RunOnce"),
+        (
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "HKCU Run",
+        ),
+        (
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            "HKCU RunOnce",
+        ),
+        (
+            r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
+            "HKLM Run",
+        ),
+        (
+            r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            "HKLM RunOnce",
+        ),
         (
             r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
             "HKLM Run (32-bit)",
@@ -212,9 +225,11 @@ pub fn list_startup() -> Vec<StartupEntry> {
             StartupKind::Service => 2,
             StartupKind::Task => 3,
         };
-        rank(a.kind)
-            .cmp(&rank(b.kind))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        rank(a.kind).cmp(&rank(b.kind)).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
     out
 }
@@ -256,24 +271,22 @@ pub fn toggle_startup(id: &str, enabled: bool) -> Result<()> {
 
     if let Some(name) = id.strip_prefix("startup:service:") {
         let start = if enabled { "auto" } else { "disabled" };
-        let output = crate::core::util::run_capture(
-            "sc.exe",
-            &["config", name, "start=", start],
-        )?;
-        if output.to_ascii_lowercase().contains("error") {
-            anyhow::bail!("{output}");
+        // `sc config` prints "FAILED 1060" without the word "error" even in
+        // English, so only the exit code is trustworthy here.
+        let (code, output) =
+            crate::core::util::run_capture_code("sc.exe", &["config", name, "start=", start])?;
+        if code != 0 {
+            anyhow::bail!("{code}: {}", output.trim());
         }
         return Ok(());
     }
 
     if let Some(path) = id.strip_prefix("startup:task:") {
         let flag = if enabled { "/ENABLE" } else { "/DISABLE" };
-        let output = crate::core::util::run_capture(
-            "schtasks.exe",
-            &["/Change", "/TN", path, flag],
-        )?;
-        if output.to_ascii_lowercase().contains("error") {
-            anyhow::bail!("{output}");
+        let (code, output) =
+            crate::core::util::run_capture_code("schtasks.exe", &["/Change", "/TN", path, flag])?;
+        if code != 0 {
+            anyhow::bail!("{code}: {}", output.trim());
         }
         return Ok(());
     }

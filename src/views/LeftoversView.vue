@@ -5,6 +5,7 @@ import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import { confidenceLabel, evidenceReason, formatBytes, kindLabel, sourceLabel } from "../format";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 
 const props = defineProps<{ apps: AppEntry[]; elevated: boolean; initialAppId?: string }>();
 const emit = defineEmits<{ notify: [text: string, error?: boolean]; elevate: [] }>();
@@ -153,11 +154,20 @@ async function purge() {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="scanning" class="list">
-      <div v-for="index in 5" :key="index" class="skeleton" />
-    </div>
+    <ListState
+      :loading="scanning"
+      :count="items.length"
+      :empty-icon="scanned ? 'check' : 'eraser'"
+      :empty-title="scanned ? t('leftovers.nothing') : t('leftovers.selectApp')"
+      :skeletons="5"
+    >
+      <template #empty>
+        <div class="empty-text">
+          {{ scanned ? currentApp?.installLocation || "" : t("leftovers.subtitle") }}
+        </div>
+      </template>
 
-    <div v-else-if="items.length" class="section">
+      <div class="section">
       <div class="flex mb-8">
         <button class="btn ghost" @click="toggleAll">
           {{ selected.size === selectableCount ? t("common.deselectAll") : t("common.selectAll") }}
@@ -215,18 +225,7 @@ async function purge() {
           </button>
         </label>
       </div>
-    </div>
-
-    <div v-else-if="scanned && !scanning" class="empty">
-      <div class="empty-icon"><Icon name="check" /></div>
-      <div class="empty-title">{{ t("leftovers.nothing") }}</div>
-      <div class="empty-text">{{ currentApp?.installLocation || "" }}</div>
-    </div>
-
-    <div v-else class="empty">
-      <div class="empty-icon"><Icon name="eraser" /></div>
-      <div class="empty-title">{{ t("leftovers.selectApp") }}</div>
-      <div class="empty-text">{{ t("leftovers.subtitle") }}</div>
-    </div>
+      </div>
+    </ListState>
   </div>
 </template>

@@ -7,6 +7,7 @@ import Icon from "./components/Icon.vue";
 import BrandMark from "./components/BrandMark.vue";
 import AppsView from "./views/AppsView.vue";
 import LeftoversView from "./views/LeftoversView.vue";
+import MonitorView from "./views/MonitorView.vue";
 import StartupView from "./views/StartupView.vue";
 import FeaturesView from "./views/FeaturesView.vue";
 import UpdatesView from "./views/UpdatesView.vue";
@@ -24,6 +25,7 @@ type ViewId =
   | "updates"
   | "extensions"
   | "packages"
+  | "monitor"
   | "quarantine"
   | "history"
   | "settings";
@@ -36,7 +38,6 @@ const search = ref("");
 const settings = ref<Settings>({
   language: "tr",
   theme: "system",
-  confirmUninstall: true,
   createRestorePoint: true,
   scanLeftovers: true,
   quietByDefault: true,
@@ -44,6 +45,7 @@ const settings = ref<Settings>({
   includePortable: true,
   includeHidden: false,
   quarantineDays: 30,
+  autoPruneQuarantine: true,
 });
 const appInfo = ref<AppInfo | null>(null);
 const elevated = ref(false);
@@ -60,6 +62,7 @@ const navGroups = [
     items: [
       { id: "apps", icon: "apps", key: "nav.apps" },
       { id: "leftovers", icon: "eraser", key: "nav.leftovers" },
+      { id: "monitor", icon: "updates", key: "nav.monitor" },
       { id: "startup", icon: "startup", key: "nav.startup" },
     ],
   },
@@ -84,6 +87,7 @@ const navGroups = [
 const titles: Record<ViewId, { title: string; subtitle: string }> = {
   apps: { title: "apps.title", subtitle: "apps.subtitle" },
   leftovers: { title: "leftovers.title", subtitle: "leftovers.subtitle" },
+  monitor: { title: "monitor.title", subtitle: "monitor.subtitle" },
   startup: { title: "startup.title", subtitle: "startup.subtitle" },
   features: { title: "features.title", subtitle: "features.subtitle" },
   updates: { title: "updates.title", subtitle: "updates.subtitle" },
@@ -97,6 +101,7 @@ const titles: Record<ViewId, { title: string; subtitle: string }> = {
 const current = computed(() => titles[view.value]);
 
 onMounted(async () => {
+  window.addEventListener("keydown", onKeydown);
   applyTheme();
   mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
   mediaQuery.addEventListener("change", applyTheme);
@@ -118,6 +123,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
   mediaQuery?.removeEventListener("change", applyTheme);
   if (toastTimer) window.clearTimeout(toastTimer);
 });
@@ -198,6 +204,57 @@ watch(
 );
 
 const showSearch = computed(() => view.value === "apps");
+const checkingUpdate = ref(false);
+
+/// The version badge doubles as the update check: click it to ask GitHub
+/// Releases whether a newer build exists.
+async function checkUpdate() {
+  if (checkingUpdate.value) return;
+  checkingUpdate.value = true;
+  try {
+    const latest = await api.checkForUpdate();
+    if (latest) notify(t("update.available", { version: latest }), false);
+    else notify(t("update.current"), false);
+  } catch (cause) {
+    notify(t("update.failed") + ": " + friendlyError(cause), true);
+  } finally {
+    checkingUpdate.value = false;
+  }
+}
+
+/// Global shortcuts: Ctrl/Cmd+K focuses search, Delete opens the uninstall
+/// dialog for the first match when search is active. Shortcuts are ignored
+/// while a text field has focus so typing is never hijacked.
+function onKeydown(event: KeyboardEvent) {
+  const target = event.target as HTMLElement | null;
+  const typing =
+    !!target &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (view.value !== "apps") view.value = "apps";
+    window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>('.search-box input');
+      input?.focus();
+      input?.select();
+    }, 60);
+    return;
+  }
+  if (event.key === "Escape") {
+    // Views render their own dialogs; closing search focus is the shell's job.
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    return;
+  }
+  if (typing) return;
+  // Browsers report the key as "F5", never lowercase "f5".
+  if ((event.key.toLowerCase() === "f5" && !event.shiftKey) || (event.key.toLowerCase() === "r" && event.ctrlKey)) {
+    if (view.value === "apps") {
+      event.preventDefault();
+      refreshApps(true);
+    }
+  }
+}
 </script>
 
 <template>
@@ -250,7 +307,16 @@ const showSearch = computed(() => view.value === "apps");
         </div>
         <div class="topbar-actions">
           <span v-if="showSearch && search" class="badge outline">{{ search }}</span>
-          <span v-if="appInfo" class="badge outline mono">v{{ appInfo.version }}</span>
+          <button
+            v-if="appInfo"
+            class="badge outline mono"
+            style="cursor: pointer"
+            :disabled="checkingUpdate"
+            :title="t('update.check')"
+            @click="checkUpdate"
+          >
+            v{{ appInfo?.version }}
+          </button>
           <button class="btn ghost icon" :title="t('nav.settings')" @click="view = 'settings'">
             <Icon name="settings" />
           </button>
@@ -282,6 +348,11 @@ const showSearch = computed(() => view.value === "apps");
               :initial-app-id="leftoversAppId"
               @notify="notify"
               @elevate="elevate"
+            />
+            <MonitorView
+              v-else-if="view === 'monitor'"
+              @notify="notify"
+              @open-quarantine="view = 'quarantine'"
             />
             <StartupView v-else-if="view === 'startup'" :elevated="elevated" @notify="notify" />
             <FeaturesView
@@ -319,7 +390,13 @@ const showSearch = computed(() => view.value === "apps");
     </main>
 
     <Transition name="view">
-      <div v-if="toast" class="toast" :class="{ error: toastError }">
+      <div
+        v-if="toast"
+        class="toast"
+        :class="{ error: toastError }"
+        :role="toastError ? 'alert' : 'status'"
+        :aria-live="toastError ? 'assertive' : 'polite'"
+      >
         <Icon :name="toastError ? 'warning' : 'check'" :size="14" />
         <span>{{ toast }}</span>
       </div>

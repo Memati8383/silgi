@@ -1,5 +1,6 @@
 use crate::core::models::{HistoryEntry, Settings};
 use crate::core::paths;
+use crate::core::util::{StateLock, write_json_atomic};
 use anyhow::Result;
 use std::fs;
 
@@ -11,12 +12,9 @@ pub fn load() -> Settings {
 }
 
 pub fn save(settings: &Settings) -> Result<()> {
-    fs::create_dir_all(paths::data_dir())?;
-    fs::write(
-        paths::settings_path(),
-        serde_json::to_string_pretty(settings)?,
-    )?;
-    Ok(())
+    let path = paths::settings_path();
+    let _lock = StateLock::acquire(&path)?;
+    write_json_atomic(&path, settings)
 }
 
 pub fn load_history() -> Vec<HistoryEntry> {
@@ -29,12 +27,9 @@ pub fn load_history() -> Vec<HistoryEntry> {
 }
 
 pub fn save_history(entries: &[HistoryEntry]) -> Result<()> {
-    fs::create_dir_all(paths::data_dir())?;
-    fs::write(
-        paths::history_path(),
-        serde_json::to_string_pretty(entries)?,
-    )?;
-    Ok(())
+    let path = paths::history_path();
+    let _lock = StateLock::acquire(&path)?;
+    write_json_atomic(&path, &entries)
 }
 
 pub fn add_history(entry: HistoryEntry) -> Result<()> {

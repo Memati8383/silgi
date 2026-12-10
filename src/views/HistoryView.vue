@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import type { HistoryEntry } from "../api";
 import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import { formatBytes, formatDate, statusLabel, statusTone } from "../format";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 
 const emit = defineEmits<{ notify: [text: string, error?: boolean] }>();
 
@@ -57,6 +59,31 @@ async function clear() {
     emit("notify", friendlyError(cause), true);
   }
 }
+
+/// Ask where to save, then write the report the backend rendered. The file
+/// never leaves the machine unless the user moves it.
+async function exportReport(kind: "md" | "json") {
+  try {
+    const content = await api.exportReport(kind === "json" ? "json" : "md");
+    const picked = await invoke<string | null>("plugin:dialog|save", {
+      defaultPath:
+        kind === "json" ? "silgi-report.json" : "silgi-report.md",
+      filters:
+        kind === "json"
+          ? [{ name: "JSON", extensions: ["json"] }]
+          : [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (!picked) return;
+    await writeFile(picked, content);
+    emit("notify", t("history.exported"), false);
+  } catch (cause) {
+    emit("notify", friendlyError(cause), true);
+  }
+}
+
+async function writeFile(path: string, content: string) {
+  await api.writeTextFile(path, content);
+}
 </script>
 
 <template>
@@ -68,6 +95,12 @@ async function clear() {
       </div>
       <div class="grow" />
       <span class="badge">{{ entries.length }}</span>
+      <button class="btn" :disabled="!entries.length" @click="exportReport('md')">
+        <Icon name="updates" /> {{ t("history.exportMd") }}
+      </button>
+      <button class="btn" :disabled="!entries.length" @click="exportReport('json')">
+        <Icon name="packages" /> {{ t("history.exportJson") }}
+      </button>
       <button class="btn" :disabled="!entries.length" @click="clear">
         <Icon name="trash" /> {{ t("history.clear") }}
       </button>
@@ -78,17 +111,18 @@ async function clear() {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 5" :key="index" class="skeleton" style="height: 60px" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="history" /></div>
-      <div class="empty-title">{{ t("history.empty") }}</div>
-      <div class="empty-text">{{ t("history.subtitle") }}</div>
-    </div>
-
-    <div v-else class="list">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="history"
+      :empty-title="t('history.empty')"
+      :skeletons="5"
+      :skeleton-height="60"
+    >
+      <template #empty>
+        <div class="empty-text">{{ t("history.subtitle") }}</div>
+      </template>
+      <div class="list">
       <div v-for="entry in filtered" :key="entry.id" class="card" style="padding: 0">
         <div class="row interactive" style="box-shadow: none; background: transparent" @click="toggle(entry.id)">
           <div class="app-icon fallback" style="font-size: 12px"><Icon name="history" /></div>
@@ -112,6 +146,7 @@ async function clear() {
           <pre class="log">{{ entry.log }}</pre>
         </div>
       </div>
-    </div>
+      </div>
+    </ListState>
   </div>
 </template>

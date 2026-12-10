@@ -5,6 +5,7 @@ import { api, friendlyError } from "../api";
 import { t } from "../i18n";
 import { formatDateShort } from "../format";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 
 const props = defineProps<{ elevated: boolean }>();
 const emit = defineEmits<{ notify: [text: string, error?: boolean]; elevate: [] }>();
@@ -83,40 +84,39 @@ async function remove(update: UpdateEntry) {
       <span>{{ error }}</span>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 6" :key="index" class="skeleton" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="updates" /></div>
-      <div class="empty-title">{{ t("common.empty") }}</div>
-    </div>
-
-    <table v-else class="table">
-      <thead>
-        <tr>
-          <th>{{ t("updates.kb") }}</th>
-          <th>{{ t("updates.description") }}</th>
-          <th>{{ t("updates.installedOn") }}</th>
-          <th class="right">{{ t("common.actions") }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="update in filtered" :key="update.kb">
-          <td class="mono nowrap">{{ update.kb }}</td>
-          <td>{{ update.description || "—" }}</td>
-          <td class="nowrap">{{ formatDateShort(update.installedOn) }}</td>
-          <td class="right">
-            <button
-              class="btn"
-              :disabled="busy === update.kb"
-              @click="remove(update)"
-            >
-              <Icon name="trash" /> {{ busy === update.kb ? t("common.loading") : t("updates.remove") }}
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="updates"
+      :empty-title="t('common.empty')"
+      :skeletons="6"
+    >
+      <table class="table">
+        <thead>
+          <tr>
+            <th>{{ t("updates.kb") }}</th>
+            <th>{{ t("updates.description") }}</th>
+            <th>{{ t("updates.installedOn") }}</th>
+            <th class="right">{{ t("common.actions") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="update in filtered" :key="update.kb">
+            <td class="mono nowrap">{{ update.kb }}</td>
+            <td>{{ update.description || "—" }}</td>
+            <td class="nowrap">{{ formatDateShort(update.installedOn) }}</td>
+            <td class="right">
+              <button
+                class="btn"
+                :disabled="busy === update.kb"
+                @click="remove(update)"
+              >
+                <Icon name="trash" /> {{ busy === update.kb ? t("common.loading") : t("updates.remove") }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </ListState>
   </div>
 </template>

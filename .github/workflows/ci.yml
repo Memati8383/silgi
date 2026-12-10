@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  frontend:
+    name: Frontend (vue-tsc + vite)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check and build
+        run: npm run build
+
+  e2e:
+    name: E2E (WebView2 CDP flow)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the app (debug)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --bin silgi
+
+      - name: Start Vite dev server
+        run: |
+          Start-Process -FilePath "npm" -ArgumentList "run","dev" -WorkingDirectory "." -PassThru |
+            ForEach-Object { "vite pid=$($_.Id)" }
+
+      - name: Start the app with WebView2 remote debugging
+        run: |
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          Start-Process -FilePath ".\src-tauri\target\debug\silgi.exe" -PassThru |
+            ForEach-Object { "app pid=$($_.Id)" }
+
+      - name: Wait for dev server and CDP port
+        run: |
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline) {
+            try {
+              Invoke-WebRequest -Uri "http://127.0.0.1:1420" -UseBasicParsing -TimeoutSec 2 | Out-Null
+              Invoke-WebRequest -Uri "http://127.0.0.1:9222/json" -UseBasicParsing -TimeoutSec 2 | Out-Null
+              "both endpoints ready"
+              break
+            } catch {
+              Start-Sleep -Seconds 2
+            }
+          }
+          try {
+            Invoke-WebRequest -Uri "http://127.0.0.1:1420" -UseBasicParsing -TimeoutSec 2 | Out-Null
+            Invoke-WebRequest -Uri "http://127.0.0.1:9222/json" -UseBasicParsing -TimeoutSec 2 | Out-Null
+          } catch {
+            throw "Dev server or CDP endpoint never came up"
+          }
+
+      - name: Run the UI flow
+        run: node test/ui-flow.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-flow-shots
+          path: test/shots/
+          if-no-files-found: ignore
+
+  backend:
+    name: Backend (check + clippy + fmt + test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Format
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Check
+        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  cli:
+    name: CLI builds
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build CLI
+        run: cargo build --release --bin silgi-cli --manifest-path src-tauri/Cargo.toml

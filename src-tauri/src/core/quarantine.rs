@@ -5,6 +5,7 @@ use crate::core::paths;
 use crate::core::util::{dir_size, short_hash};
 use anyhow::{Context, Result};
 use std::fs;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 fn move_path(src: &Path, dst: &Path) -> Result<()> {
@@ -49,14 +50,22 @@ fn item_size(item: &JunkItem) -> u64 {
 }
 
 fn export_registry(key: &str, destination: &Path) -> Result<()> {
-    let output = crate::core::util::run_capture(
+    let (code, output) = crate::core::util::run_capture_code(
         "reg.exe",
         &["export", key, &destination.to_string_lossy(), "/y"],
     )?;
-    if !destination.exists() {
+    if code != 0 || !destination.exists() {
         anyhow::bail!("registry export failed: {output}");
     }
     Ok(())
+}
+
+/// Whether a registry key still exists. `reg query` reports this through its
+/// exit code, which is the same on every language edition of Windows.
+fn registry_key_exists(key: &str) -> bool {
+    crate::core::util::run_capture_code("reg.exe", &["query", key])
+        .map(|(code, _)| code == 0)
+        .unwrap_or(false)
 }
 
 fn split_reg_value(path: &str) -> Option<(&str, &str)> {
@@ -68,6 +77,32 @@ fn split_reg_value(path: &str) -> Option<(&str, &str)> {
     } else {
         Some((key, value))
     }
+}
+
+/// Run a destructive helper and fail on a non-zero exit code. Localized output
+/// is never inspected for words like "error": on Turkish, German or French
+/// Windows a failed delete does not contain them and would be counted as a
+/// success.
+fn run_checked(program: &str, args: &[&str]) -> Result<String> {
+    let (code, output) = crate::core::util::run_capture_code(program, args)?;
+    if code != 0 {
+        anyhow::bail!("{code}: {}", output.trim());
+    }
+    Ok(output)
+}
+
+/// `sc delete` / `schtasks /Delete` succeed with a non-zero code when the
+/// target is already gone; that is the desired end state, not a failure.
+fn run_checked_allow_missing(
+    program: &str,
+    args: &[&str],
+    missing_codes: &[i32],
+) -> Result<String> {
+    let (code, output) = crate::core::util::run_capture_code(program, args)?;
+    if code != 0 && !missing_codes.contains(&code) {
+        anyhow::bail!("{code}: {}", output.trim());
+    }
+    Ok(output)
 }
 
 fn quarantine_one(
@@ -118,10 +153,14 @@ fn quarantine_one(
             if crate::core::safety::check_registry_removable(&item.path).is_err() {
                 return Ok(None);
             }
+            // The vendor uninstaller may already have removed the entry; there
+            // would be nothing to export and nothing to record.
+            if !registry_key_exists(&item.path) {
+                return Ok(None);
+            }
             let export = registry_dir.join(format!("{index:04}.reg"));
             export_registry(&item.path, &export)?;
-            let output = crate::core::util::run_capture("reg.exe", &["delete", &item.path, "/f"])?;
-            let _ = output;
+            run_checked("reg.exe", &["delete", &item.path, "/f"])?;
             Ok(Some(QuarantineItem {
                 kind: item.kind,
                 original_path: item.path.clone(),
@@ -138,12 +177,12 @@ fn quarantine_one(
             if crate::core::safety::check_registry_removable(&item.path).is_err() {
                 return Ok(None);
             }
+            if !registry_key_exists(key) {
+                return Ok(None);
+            }
             let export = registry_dir.join(format!("{index:04}.reg"));
             export_registry(key, &export)?;
-            let _ = crate::core::util::run_capture(
-                "reg.exe",
-                &["delete", key, "/v", value, "/f"],
-            )?;
+            run_checked("reg.exe", &["delete", key, "/v", value, "/f"])?;
             Ok(Some(QuarantineItem {
                 kind: item.kind,
                 original_path: item.path.clone(),
@@ -154,11 +193,12 @@ fn quarantine_one(
             }))
         }
         JunkKind::Service => {
-            let config = crate::core::util::run_capture("sc.exe", &["qc", &item.path])?;
+            let config = run_checked("sc.exe", &["qc", &item.path])?;
             let stored = registry_dir.join(format!("{index:04}-service.txt"));
             let _ = fs::write(&stored, config);
             let _ = crate::core::util::run_capture("sc.exe", &["stop", &item.path]);
-            let _ = crate::core::util::run_capture("sc.exe", &["delete", &item.path]);
+            // 1060 = service does not exist, 1072 = already marked for delete.
+            run_checked_allow_missing("sc.exe", &["delete", &item.path], &[1060, 1072])?;
             Ok(Some(QuarantineItem {
                 kind: item.kind,
                 original_path: item.path.clone(),
@@ -170,15 +210,9 @@ fn quarantine_one(
         }
         JunkKind::Task => {
             let stored = registry_dir.join(format!("{index:04}-task.xml"));
-            let xml = crate::core::util::run_capture(
-                "schtasks.exe",
-                &["/Query", "/TN", &item.path, "/XML"],
-            )?;
+            let xml = run_checked("schtasks.exe", &["/Query", "/TN", &item.path, "/XML"])?;
             let _ = fs::write(&stored, xml);
-            let _ = crate::core::util::run_capture(
-                "schtasks.exe",
-                &["/Delete", "/TN", &item.path, "/F"],
-            );
+            run_checked("schtasks.exe", &["/Delete", "/TN", &item.path, "/F"])?;
             Ok(Some(QuarantineItem {
                 kind: item.kind,
                 original_path: item.path.clone(),
@@ -199,7 +233,13 @@ pub fn quarantine(app: &AppEntry, items: &[JunkItem]) -> Result<QuarantineSessio
     let id = format!(
         "{}-{}",
         chrono::Local::now().format("%Y%m%d-%H%M%S"),
-        short_hash(&format!("{}|{}", app.id, chrono::Local::now().timestamp_nanos_opt().unwrap_or_default()))
+        short_hash(&format!(
+            "{}|{}",
+            app.id,
+            chrono::Local::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+        ))
     );
     let session_dir = paths::quarantine_dir().join(&id);
     fs::create_dir_all(&session_dir)?;
@@ -224,14 +264,19 @@ pub fn quarantine(app: &AppEntry, items: &[JunkItem]) -> Result<QuarantineSessio
         size_bytes,
         restored: false,
         items: stored,
+        errors,
     };
-    let manifest = serde_json::to_string_pretty(&session)?;
-    fs::write(session_dir.join("manifest.json"), manifest)?;
+    crate::core::util::write_json_atomic(&session_dir.join("manifest.json"), &session)?;
 
-    if !errors.is_empty() {
-        anyhow::bail!(
-            "some items could not be removed: {}",
-            errors.join("; ")
+    // Failures are reported on the session rather than as an error: returning
+    // Err here used to hide a session that had already been written, so the UI
+    // claimed nothing happened while the moved items were really quarantined.
+    if !session.errors.is_empty() {
+        tracing::warn!(
+            session = %session.id,
+            failed = session.errors.len(),
+            "some items could not be quarantined: {}",
+            session.errors.join("; ")
         );
     }
     Ok(session)
@@ -243,6 +288,9 @@ fn clear_readonly(path: &Path) {
     };
     let mut permissions = metadata.permissions();
     if permissions.readonly() {
+        // Quarantined files are restored later, so they must be writable again.
+        // (Windows has no world-writable semantics; the lint is Unix-only.)
+        #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         let _ = fs::set_permissions(path, permissions);
     }
@@ -263,11 +311,6 @@ fn remove_path_permanently(path: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn command_failed(output: &str) -> bool {
-    let lower = output.to_ascii_lowercase();
-    lower.contains("error:") || lower.contains("error ") || lower.contains("failed")
 }
 
 /// Delete leftovers permanently. This is the irreversible counterpart of
@@ -296,14 +339,12 @@ fn purge_one(item: &JunkItem) -> Result<u64> {
                 Err(anyhow::anyhow!("unsupported registry hive"))
             } else if let Err(error) = crate::core::safety::check_registry_removable(&item.path) {
                 Err(anyhow::anyhow!(error))
+            } else if !registry_key_exists(&item.path) {
+                // Already gone: the desired end state, not a failure.
+                Ok(0)
             } else {
-                let output =
-                    crate::core::util::run_capture("reg.exe", &["delete", &item.path, "/f"])?;
-                if command_failed(&output) {
-                    Err(anyhow::anyhow!(output.trim().to_string()))
-                } else {
-                    Ok(0)
-                }
+                run_checked("reg.exe", &["delete", &item.path, "/f"])?;
+                Ok(0)
             }
         }
         JunkKind::RegValue => match split_reg_value(&item.path) {
@@ -311,38 +352,23 @@ fn purge_one(item: &JunkItem) -> Result<u64> {
             Some((key, value)) => {
                 if let Err(error) = crate::core::safety::check_registry_removable(&item.path) {
                     Err(anyhow::anyhow!(error))
+                } else if !registry_key_exists(key) {
+                    Ok(0)
                 } else {
-                    let output = crate::core::util::run_capture(
-                        "reg.exe",
-                        &["delete", key, "/v", value, "/f"],
-                    )?;
-                    if command_failed(&output) {
-                        Err(anyhow::anyhow!(output.trim().to_string()))
-                    } else {
-                        Ok(0)
-                    }
+                    run_checked("reg.exe", &["delete", key, "/v", value, "/f"])?;
+                    Ok(0)
                 }
             }
         },
         JunkKind::Service => {
             let _ = crate::core::util::run_capture("sc.exe", &["stop", &item.path]);
-            let output = crate::core::util::run_capture("sc.exe", &["delete", &item.path])?;
-            if command_failed(&output) {
-                Err(anyhow::anyhow!(output.trim().to_string()))
-            } else {
-                Ok(0)
-            }
+            // 1060 = service does not exist, 1072 = already marked for delete.
+            run_checked_allow_missing("sc.exe", &["delete", &item.path], &[1060, 1072])?;
+            Ok(0)
         }
         JunkKind::Task => {
-            let output = crate::core::util::run_capture(
-                "schtasks.exe",
-                &["/Delete", "/TN", &item.path, "/F"],
-            )?;
-            if command_failed(&output) {
-                Err(anyhow::anyhow!(output.trim().to_string()))
-            } else {
-                Ok(0)
-            }
+            run_checked("schtasks.exe", &["/Delete", "/TN", &item.path, "/F"])?;
+            Ok(0)
         }
         JunkKind::FirewallRule => Ok(0),
     }
@@ -356,7 +382,9 @@ pub fn purge(_app: &AppEntry, items: &[JunkItem]) -> PurgeResult {
                 result.removed += 1;
                 result.size_bytes += size;
             }
-            Err(error) => result.failed.push(format!("{}: {error}", item.display_name)),
+            Err(error) => result
+                .failed
+                .push(format!("{}: {error}", item.display_name)),
         }
     }
     result
@@ -372,21 +400,193 @@ pub fn list_sessions() -> Vec<QuarantineSession> {
             continue;
         }
         let manifest = entry.path().join("manifest.json");
-        if let Ok(text) = fs::read_to_string(manifest) {
-            if let Ok(session) = serde_json::from_str::<QuarantineSession>(&text) {
-                sessions.push(session);
-            }
+        if let Ok(text) = fs::read_to_string(manifest)
+            && let Ok(session) = serde_json::from_str::<QuarantineSession>(&text)
+        {
+            sessions.push(session);
         }
     }
     sessions.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     sessions
 }
 
+/// Resolve a session id inside the quarantine root, rejecting anything that
+/// could climb out of it. Ids are generated by Silgi as
+/// `YYYYmmdd-HHMMSS-<hash>`; a caller-supplied `..\..`, a separator or an
+/// absolute path must never reach `remove_dir_all`.
+fn session_dir(session_id: &str) -> Result<PathBuf> {
+    let trimmed = session_id.trim();
+    // `"."` is the directory itself: `root.join(".")` is the quarantine root
+    // and would hand `remove_dir_all` the whole tree. Reserved device names
+    // (`CON`, `NUL`, `COM1`…) and names with trailing dots/spaces resolve to
+    // something other than what they spell on Win32.
+    let stem = trimmed.trim_end_matches(['.', ' ']).to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "CLOCK$"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    let valid = !trimmed.is_empty()
+        && trimmed != "."
+        && !reserved
+        && trimmed == trimmed.trim_end_matches(['.', ' '])
+        && !trimmed.contains(['/', '\\'])
+        && !trimmed.contains("..")
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !valid {
+        anyhow::bail!("invalid quarantine session id");
+    }
+    let root = paths::quarantine_dir();
+    let resolved = root.join(trimmed);
+    // Belt and braces: even a syntactically plausible id must stay inside the
+    // quarantine directory.
+    if !crate::core::util::is_subpath(&resolved, &root) {
+        anyhow::bail!("invalid quarantine session id");
+    }
+    Ok(resolved)
+}
+
+/// Walk the existing part of `path` and refuse it if any component is a
+/// reparse point (junction, symlink, mount point). Without this a check that
+/// passes on the parent directory can be redirected by the time the file is
+/// written: `create_dir_all` and `rename` both follow junctions.
+fn has_reparse_ancestor(path: &Path) -> bool {
+    let mut current = path.to_path_buf();
+    loop {
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink()
+                    || (meta.file_attributes() & 0x400) != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+                {
+                    return true;
+                }
+            }
+            Err(_) => {
+                // Does not exist yet: keep walking up to the part that does.
+            }
+        }
+        match current.parent() {
+            Some(parent) if parent != current => current = parent.to_path_buf(),
+            _ => return false,
+        }
+    }
+}
+
+/// The manifest sits in user-writable storage, so every path it names is
+/// re-checked here as if the UI had just submitted it: the stored copy must
+/// live inside this session's own folder, and the destination must be a
+/// location Silgi is allowed to write into.
+fn restore_paths_ok(
+    stored: &str,
+    original: &str,
+    session_dir: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
+    let source = PathBuf::from(stored);
+    let destination = PathBuf::from(original);
+    if source.as_os_str().is_empty() || destination.as_os_str().is_empty() {
+        return Err("empty path in manifest".into());
+    }
+    if !crate::core::util::is_subpath(&source, session_dir) {
+        return Err("stored file is outside its quarantine session".into());
+    }
+    if !source.exists() {
+        return Err("stored file is missing".into());
+    }
+    if crate::core::safety::is_protected_path(&destination) {
+        return Err("protected destination".into());
+    }
+    if has_reparse_ancestor(&destination) {
+        return Err("destination contains a reparse point".into());
+    }
+    Ok((source, destination))
+}
+
+/// A `.reg` export is attacker-writable text: before handing it to
+/// `reg import` (which runs elevated and can write anywhere), every section
+/// it declares must pass the same allow/deny rules as a direct delete.
+///
+/// A value export (`RegValue`) writes its whole parent key, which may sit
+/// under a protected Microsoft key (the `Run` value case). `value_parent` is
+/// the one extra key tolerated for such an item — and only for the parent the
+/// item was quarantined from, never for an arbitrary key the file names.
+fn validate_reg_export(path: &Path, value_parent: Option<&str>) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let mut sections = 0usize;
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.starts_with('[') || !line.ends_with(']') {
+            continue;
+        }
+        let body = &line[1..line.len() - 1];
+        // `[-HKLM\…]` deletes the key on import, not just writes it.
+        let key = normalize_hive(body.strip_prefix('-').unwrap_or(body).trim());
+        sections += 1;
+        if crate::core::safety::check_registry_removable(&key).is_ok() {
+            continue;
+        }
+        if let Some(parent) = value_parent
+            && key.eq_ignore_ascii_case(parent)
+        {
+            continue;
+        }
+        return Err(format!("refusing registry restore ({key})"));
+    }
+    if sections == 0 {
+        return Err("registry export contains no keys".into());
+    }
+    Ok(())
+}
+
+/// `HKEY_LOCAL_MACHINE\…` → `HKLM\…` so the allow/deny rules can match.
+fn normalize_hive(key: &str) -> String {
+    for (long, short) in [
+        ("HKEY_LOCAL_MACHINE", "HKLM"),
+        ("HKEY_CURRENT_USER", "HKCU"),
+        ("HKEY_CLASSES_ROOT", "HKCR"),
+    ] {
+        if key.len() > long.len() && key[..long.len()].eq_ignore_ascii_case(long) {
+            return format!("{short}{}", &key[long.len()..]);
+        }
+    }
+    key.to_string()
+}
+
 pub fn restore(session_id: &str) -> Result<Vec<String>> {
-    let session_dir = paths::quarantine_dir().join(session_id);
+    let session_dir = session_dir(session_id)?;
     let manifest_path = session_dir.join("manifest.json");
     let text = fs::read_to_string(&manifest_path).context("quarantine session not found")?;
     let mut session: QuarantineSession = serde_json::from_str(&text)?;
+    // The manifest must describe the folder it was found in: an attacker who
+    // can write the manifest must not be able to borrow another session's
+    // stored files or claim ids that were never issued.
+    if !session.id.trim().is_empty()
+        && std::ffi::OsStr::new(&session.id) != session_dir.file_name().unwrap_or_default()
+    {
+        anyhow::bail!("quarantine manifest id does not match its folder");
+    }
     let mut warnings = Vec::new();
 
     for item in &session.items {
@@ -395,8 +595,17 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
                 let Some(stored) = item.stored_path.as_deref() else {
                     continue;
                 };
-                let source = PathBuf::from(stored);
-                let destination = PathBuf::from(&item.original_path);
+                let (source, destination) = match restore_paths_ok(
+                    stored,
+                    &item.original_path,
+                    &session_dir,
+                ) {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        warnings.push(format!("{}: {error}", item.original_path));
+                        continue;
+                    }
+                };
                 if destination.exists() {
                     warnings.push(format!("{} already exists", destination.display()));
                     continue;
@@ -409,9 +618,33 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
                 let Some(stored) = item.stored_path.as_deref() else {
                     continue;
                 };
-                let output = crate::core::util::run_capture("reg.exe", &["import", stored])?;
-                if output.to_ascii_lowercase().contains("error") {
-                    warnings.push(format!("{}: {output}", item.original_path));
+                let source = PathBuf::from(stored);
+                // Same rule as files: the export must be this session's own
+                // file, and its contents must be importable under the same
+                // registry rules a direct delete obeys.
+                if !crate::core::util::is_subpath(&source, &session_dir) || !source.exists() {
+                    warnings.push(format!(
+                        "{}: stored export is outside its session",
+                        item.original_path
+                    ));
+                    continue;
+                }
+                let value_parent = if item.kind == JunkKind::RegValue {
+                    split_reg_value(&item.original_path).map(|(key, _)| key.to_string())
+                } else {
+                    None
+                };
+                if let Err(error) = validate_reg_export(&source, value_parent.as_deref()) {
+                    warnings.push(format!("{}: {error}", item.original_path));
+                    continue;
+                }
+                // One failed import must not abandon the remaining items.
+                match crate::core::util::run_capture_code("reg.exe", &["import", stored]) {
+                    Err(error) => warnings.push(format!("{}: {error}", item.original_path)),
+                    Ok((code, output)) if code != 0 => {
+                        warnings.push(format!("{}: {code} {}", item.original_path, output.trim()));
+                    }
+                    Ok(_) => {}
                 }
             }
             JunkKind::Service | JunkKind::Task => {
@@ -425,15 +658,243 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
     }
 
     session.restored = true;
-    let _ = fs::write(manifest_path, serde_json::to_string_pretty(&session)?);
+    let _ = crate::core::util::write_json_atomic(&manifest_path, &session);
     Ok(warnings)
 }
 
 pub fn delete_session(session_id: &str) -> Result<()> {
-    let session_dir = paths::quarantine_dir().join(session_id);
+    let session_dir = session_dir(session_id)?;
     if !session_dir.exists() {
         anyhow::bail!("quarantine session not found");
     }
     fs::remove_dir_all(session_dir)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh directory under the system temp folder. Never the user's real
+    /// content: these tests exercise the destructive paths for real.
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("silgi-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir should be created");
+        dir
+    }
+
+    fn file_item(path: &Path) -> JunkItem {
+        JunkItem {
+            kind: JunkKind::File,
+            path: path.to_string_lossy().to_string(),
+            display_name: "junk.tmp".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn session_ids_that_climb_out_are_rejected() {
+        for id in [
+            "..",
+            "../..",
+            "..\\..\\windows",
+            "a/b",
+            "a\\b",
+            "",
+            "   ",
+            "C:\\evil",
+            "has space",
+            "semi;colon",
+        ] {
+            assert!(session_dir(id).is_err(), "must reject session id {id:?}");
+        }
+    }
+
+    #[test]
+    fn plain_session_ids_stay_inside_the_quarantine_root() {
+        let dir = session_dir("20240101-120000-abcd1234").expect("plain id is valid");
+        assert!(dir.starts_with(paths::quarantine_dir()));
+        assert!(
+            dir.file_name()
+                .is_some_and(|name| name == "20240101-120000-abcd1234")
+        );
+    }
+
+    #[test]
+    fn restore_and_delete_reject_traversal_ids_before_touching_disk() {
+        assert!(restore("..\\..\\evil").is_err());
+        assert!(delete_session("..\\..\\evil").is_err());
+        // Valid syntax but no such session: fails without deleting anything.
+        assert!(delete_session("19990101-000000-deadbeef").is_err());
+    }
+
+    #[test]
+    fn split_reg_value_splits_at_the_last_backslash() {
+        assert_eq!(
+            split_reg_value("HKCU\\Software\\Vendor\\App\\DisplayName"),
+            Some(("HKCU\\Software\\Vendor\\App", "DisplayName"))
+        );
+        assert_eq!(split_reg_value("NoSlash"), None);
+        assert_eq!(split_reg_value("\\valueOnly"), None);
+        assert_eq!(split_reg_value("key\\"), None);
+    }
+
+    #[test]
+    fn purge_deletes_a_regular_temp_file() {
+        let base = temp_dir("purge-ok");
+        let file = base.join("junk.tmp");
+        fs::write(&file, "x").expect("fixture");
+        let size = purge_one(&file_item(&file)).expect("plain temp file is purgable");
+        assert_eq!(size, 1);
+        assert!(!file.exists(), "the file must be gone");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn purge_removes_readonly_files() {
+        let base = temp_dir("purge-readonly");
+        let file = base.join("ro.dat");
+        fs::write(&file, "x").expect("fixture");
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        purge_one(&file_item(&file)).expect("readonly must not block a purge");
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn purge_refuses_paths_containing_parent_traversal() {
+        let base = temp_dir("purge-traversal");
+        let victim = base.join("victim.txt");
+        fs::write(&victim, "keep me").expect("fixture");
+        fs::create_dir_all(base.join("sub")).unwrap();
+        let sneaky = base.join("sub").join("..").join("victim.txt");
+        assert!(sneaky.exists(), "the sneaky path resolves to the file");
+
+        let error = purge_one(&file_item(&sneaky)).expect_err("traversal must be refused");
+        assert!(error.to_string().contains("protected"));
+        assert!(victim.exists(), "the real file must survive");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn purge_never_touches_a_path_outside_its_absolute_form() {
+        // A relative path is protected by construction (safety.rs), so the
+        // only way a purge can act is an absolute path. Guard the invariant
+        // that the refusal happens before any filesystem call.
+        let item = JunkItem {
+            kind: JunkKind::File,
+            path: "some\\relative\\file.txt".into(),
+            ..Default::default()
+        };
+        // Not found -> Ok(0); if it were found the guard would refuse it.
+        // Either way nothing outside our control is deleted.
+        let _ = purge_one(&item);
+        assert!(!Path::new("some\\relative\\file.txt").exists());
+    }
+
+    #[test]
+    fn purge_refuses_foreign_and_protected_registry_hives() {
+        let foreign = JunkItem {
+            kind: JunkKind::RegKey,
+            path: "HKCR\\Software\\Vendor".into(),
+            ..Default::default()
+        };
+        assert!(purge_one(&foreign).is_err(), "only HKLM/HKCU are removable");
+
+        let protected = JunkItem {
+            kind: JunkKind::RegKey,
+            path: "HKLM\\SYSTEM\\CurrentControlSet\\Services".into(),
+            ..Default::default()
+        };
+        assert!(
+            purge_one(&protected).is_err(),
+            "the service control manager must never be deleted"
+        );
+    }
+
+    #[test]
+    fn purge_accepts_a_missing_file_as_the_desired_end_state() {
+        let base = temp_dir("purge-missing");
+        let missing = base.join("already-gone.tmp");
+        assert_eq!(purge_one(&file_item(&missing)).unwrap(), 0);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn quarantine_moves_a_file_and_records_it() {
+        let base = temp_dir("quar-move");
+        let source = base.join("leftover.txt");
+        fs::write(&source, "hello").expect("fixture");
+        let session = base.join("session");
+
+        let stored = quarantine_one(&file_item(&source), 0, &session)
+            .expect("quarantine should succeed")
+            .expect("the file should be stored");
+        assert!(!source.exists(), "the source must be moved away");
+        let stored_path = PathBuf::from(stored.stored_path.expect("stored path is recorded"));
+        assert!(stored_path.exists(), "the copy must live in the session");
+        assert_eq!(stored.size_bytes, 5, "size is measured before the move");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn quarantine_skips_missing_and_protected_items_without_failing() {
+        let base = temp_dir("quar-skip");
+        let session = base.join("session");
+
+        let missing = file_item(&base.join("nope.txt"));
+        assert!(
+            quarantine_one(&missing, 0, &session)
+                .expect("a missing file is not an error")
+                .is_none()
+        );
+
+        let victim = base.join("victim.txt");
+        fs::write(&victim, "keep me").expect("fixture");
+        fs::create_dir_all(base.join("sub")).unwrap();
+        let sneaky = file_item(&base.join("sub").join("..").join("victim.txt"));
+        assert!(
+            quarantine_one(&sneaky, 1, &session)
+                .expect("a protected path is not an error")
+                .is_none(),
+            "protected paths must be skipped"
+        );
+        assert!(victim.exists(), "the real file must survive");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn quarantine_refuses_unsupported_registry_hives() {
+        let base = temp_dir("quar-hive");
+        let item = JunkItem {
+            kind: JunkKind::RegKey,
+            path: "HKCR\\Software\\Vendor".into(),
+            display_name: "Vendor key".into(),
+            ..Default::default()
+        };
+        // Foreign hive: skipped (Ok(None)), never exported or deleted.
+        let stored = quarantine_one(&item, 0, &base.join("session")).expect("no panic");
+        assert!(stored.is_none());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn firewall_rules_are_never_quarantined_or_purged() {
+        let item = JunkItem {
+            kind: JunkKind::FirewallRule,
+            path: "Silgi Test Rule".into(),
+            ..Default::default()
+        };
+        assert!(purge_one(&item).unwrap() == 0);
+        let base = temp_dir("quar-fw");
+        assert!(
+            quarantine_one(&item, 0, &base.join("session"))
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
 }

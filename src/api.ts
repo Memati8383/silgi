@@ -172,6 +172,8 @@ export interface QuarantineSession {
   sizeBytes: number;
   restored: boolean;
   items: QuarantineItem[];
+  /** Items that could not be moved; the rest of the session is intact. */
+  errors: string[];
 }
 
 export interface HistoryEntry {
@@ -238,7 +240,6 @@ export interface PackageEntry {
 export interface Settings {
   language: string;
   theme: string;
-  confirmUninstall: boolean;
   createRestorePoint: boolean;
   scanLeftovers: boolean;
   quietByDefault: boolean;
@@ -246,6 +247,7 @@ export interface Settings {
   includePortable: boolean;
   includeHidden: boolean;
   quarantineDays: number;
+  autoPruneQuarantine: boolean;
 }
 
 export interface AppInfo {
@@ -257,19 +259,59 @@ export interface AppInfo {
   arch: string;
 }
 
+export interface BatchProgress {
+  appId: string;
+  appName: string;
+  index: number;
+  total: number;
+  percent: number;
+  done: boolean;
+  error?: string | null;
+}
+
+export interface MonitorItem {
+  id: string;
+  kind: JunkKind;
+  path: string;
+  displayName: string;
+  sizeBytes?: number | null;
+}
+
+export interface MonitorSession {
+  id: string;
+  createdAt: string;
+  installer: string;
+  exitCode?: number | null;
+  items: MonitorItem[];
+}
+
+export interface RunningProcess {
+  pid: number;
+  name: string;
+  path?: string | null;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  checkForUpdate: () => invoke<string | null>("check_for_update"),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (next: Settings) => invoke<Settings>("save_settings", { next }),
   listApps: (force = false) => invoke<AppEntry[]>("list_apps", { force }),
   scanLeftovers: (appId: string) => invoke<JunkItem[]>("scan_leftovers", { appId }),
   planUninstall: (appId: string) => invoke<UninstallPlan>("plan_uninstall", { appId }),
+  planBatch: (appIds: string[]) => invoke<UninstallPlan[]>("plan_batch", { appIds }),
   uninstallApp: (appId: string, options: UninstallOptions) =>
     invoke<UninstallResult>("uninstall_app", { appId, options }),
+  uninstallBatch: (appIds: string[], options: UninstallOptions) =>
+    invoke<UninstallResult[]>("uninstall_batch", { appIds, options }),
   quarantineLeftovers: (appId: string, items: JunkItem[]) =>
     invoke<QuarantineSession>("quarantine_leftovers", { appId, items }),
   purgeLeftovers: (appId: string, items: JunkItem[]) =>
     invoke<PurgeResult>("purge_leftovers", { appId, items }),
+  forceClean: (appId: string, purge = false) =>
+    invoke<QuarantineSession>("force_clean", { appId, purge }),
+  listAppProcesses: (appId: string) => invoke<RunningProcess[]>("list_app_processes", { appId }),
+  closeAppProcess: (pid: number) => invoke<void>("close_app_process", { pid }),
   listQuarantine: () => invoke<QuarantineSession[]>("list_quarantine"),
   restoreQuarantine: (id: string) => invoke<string[]>("restore_quarantine", { id }),
   deleteQuarantine: (id: string) => invoke<void>("delete_quarantine", { id }),
@@ -288,6 +330,13 @@ export const api = {
     invoke<string>("uninstall_package", { manager, name }),
   listHistory: () => invoke<HistoryEntry[]>("list_history"),
   clearHistory: () => invoke<void>("clear_history"),
+  monitorInstall: (installer: string) => invoke<MonitorSession>("monitor_install", { installer }),
+  listMonitorSessions: () => invoke<MonitorSession[]>("list_monitor_sessions"),
+  deleteMonitorSession: (id: string) => invoke<void>("delete_monitor_session", { id }),
+  monitorLeftovers: (sessionId: string) => invoke<JunkItem[]>("monitor_leftovers", { sessionId }),
+  exportReport: (format: "md" | "json") => invoke<string>("export_report", { format }),
+  writeTextFile: (path: string, content: string) =>
+    invoke<void>("write_text_file", { path, content }),
   relaunchElevated: () => invoke<boolean>("relaunch_elevated"),
   openInExplorer: (path: string) => invoke<void>("open_in_explorer", { path }),
   isElevated: () => invoke<boolean>("is_elevated"),

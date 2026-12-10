@@ -26,10 +26,7 @@ fn localize_name(profile: &Path, manifest: &Manifest) -> String {
     let Some(locale) = manifest.default_locale.as_deref() else {
         return name.clone();
     };
-    let path = profile
-        .join("_locales")
-        .join(locale)
-        .join("messages.json");
+    let path = profile.join("_locales").join(locale).join("messages.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return name.clone();
     };
@@ -56,7 +53,10 @@ fn chromium_browsers() -> Vec<(&'static str, PathBuf)> {
     vec![
         ("Chrome", local.join(r"Google\Chrome\User Data")),
         ("Edge", local.join(r"Microsoft\Edge\User Data")),
-        ("Brave", local.join(r"BraveSoftware\Brave-Browser\User Data")),
+        (
+            "Brave",
+            local.join(r"BraveSoftware\Brave-Browser\User Data"),
+        ),
         ("Vivaldi", local.join(r"Vivaldi\User Data")),
     ]
     .into_iter()
@@ -202,7 +202,10 @@ fn read_firefox_all() -> Vec<ExtensionEntry> {
             if addon_path.is_empty() {
                 continue;
             }
-            let enabled = addon.get("active").and_then(|v| v.as_bool()).unwrap_or(true)
+            let enabled = addon
+                .get("active")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
                 && !addon
                     .get("userDisabled")
                     .and_then(|v| v.as_bool())
@@ -236,7 +239,11 @@ pub fn list_extensions() -> Vec<ExtensionEntry> {
         a.browser
             .cmp(&b.browser)
             .then_with(|| a.profile.cmp(&b.profile))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
     });
     result
 }
@@ -300,9 +307,7 @@ fn firefox_toggle(entry: &ExtensionEntry, enabled: bool) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("unexpected Firefox extension database"))?;
     let addon = addons
         .iter()
-        .position(|addon| {
-            addon.get("path").and_then(|v| v.as_str()) == Some(entry.path.as_str())
-        })
+        .position(|addon| addon.get("path").and_then(|v| v.as_str()) == Some(entry.path.as_str()))
         .ok_or_else(|| anyhow::anyhow!("the Firefox profile does not track this extension"))?;
     if let Some(object) = addons[addon].as_object_mut() {
         object.insert("userDisabled".into(), Value::from(!enabled));
@@ -314,10 +319,7 @@ fn firefox_toggle(entry: &ExtensionEntry, enabled: bool) -> anyhow::Result<()> {
 pub fn set_extension_enabled(id: &str, enabled: bool) -> anyhow::Result<()> {
     let entry = find_extension(id).ok_or_else(|| anyhow::anyhow!("extension not found"))?;
     if !browser_processes(&entry.browser).is_empty() {
-        anyhow::bail!(
-            "close {} before changing extensions",
-            entry.browser
-        );
+        anyhow::bail!("close {} before changing extensions", entry.browser);
     }
     if entry.browser == "Firefox" {
         firefox_toggle(&entry, enabled)

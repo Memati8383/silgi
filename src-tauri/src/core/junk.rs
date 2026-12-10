@@ -39,6 +39,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
         kind: JunkKind,
@@ -72,7 +73,10 @@ impl<'a> Scanner<'a> {
         }
 
         self.items.push(JunkItem {
-            id: format!("junk:{}", short_hash(&format!("{}|{}|{}", self.app.id, kind as u8, path))),
+            id: format!(
+                "junk:{}",
+                short_hash(&format!("{}|{}|{}", self.app.id, kind as u8, path))
+            ),
             kind,
             path,
             display_name,
@@ -303,7 +307,11 @@ fn scan_shortcuts(scanner: &mut Scanner) {
         if !root.exists() {
             continue;
         }
-        for entry in walkdir::WalkDir::new(&root).max_depth(4).into_iter().flatten() {
+        for entry in walkdir::WalkDir::new(&root)
+            .max_depth(4)
+            .into_iter()
+            .flatten()
+        {
             let path = entry.path();
             if path.extension().map(|v| v.eq_ignore_ascii_case("lnk")) != Some(true) {
                 continue;
@@ -485,7 +493,10 @@ fn scan_services(scanner: &mut Scanner) {
         let Some(path_name) = service.path_name.as_deref() else {
             continue;
         };
-        if !path_name.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+        if !path_name
+            .to_ascii_lowercase()
+            .contains(&location.to_ascii_lowercase())
+        {
             continue;
         }
         scanner.add(
@@ -513,7 +524,10 @@ fn scan_tasks(scanner: &mut Scanner) {
         let Some(actions) = task.actions.as_deref() else {
             continue;
         };
-        if !actions.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+        if !actions
+            .to_ascii_lowercase()
+            .contains(&location.to_ascii_lowercase())
+        {
             continue;
         }
         let path = format!("{}{}", task.task_path.unwrap_or_default(), task.task_name);
@@ -629,7 +643,10 @@ fn scan_appcompat(scanner: &mut Scanner) {
         return;
     };
     for (name, _) in key.enum_values().flatten() {
-        if !name.to_ascii_lowercase().contains(&location.to_ascii_lowercase()) {
+        if !name
+            .to_ascii_lowercase()
+            .contains(&location.to_ascii_lowercase())
+        {
             continue;
         }
         scanner.add(
@@ -678,7 +695,11 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
 
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for item in fast_items.into_iter().chain(service_items).chain(task_items) {
+    for item in fast_items
+        .into_iter()
+        .chain(service_items)
+        .chain(task_items)
+    {
         let key = format!("{:?}:{}", item.kind, item.path.to_ascii_lowercase());
         if seen.insert(key) {
             items.push(item);
@@ -691,9 +712,141 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
             Confidence::Medium => 1,
             Confidence::Low => 2,
         };
-        rank(a.confidence)
-            .cmp(&rank(b.confidence))
-            .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
+        rank(a.confidence).cmp(&rank(b.confidence)).then_with(|| {
+            a.display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase())
+        })
     });
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str, publisher: Option<&str>) -> AppEntry {
+        AppEntry {
+            id: format!("test:{name}"),
+            name: name.to_string(),
+            publisher: publisher.map(|v| v.to_string()),
+            install_location: Some(r"C:\Program Files\Example".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn name_tokens_drop_generic_words_and_short_fragments() {
+        let tokens = name_tokens(&app("Example Pro Setup", None));
+        assert!(tokens.contains(&"example".to_string()));
+        // "pro" and "setup" are generic, "too" would be too short.
+        assert!(!tokens.contains(&"pro".to_string()));
+        assert!(!tokens.contains(&"setup".to_string()));
+    }
+
+    #[test]
+    fn name_tokens_keep_multiword_products() {
+        let tokens = name_tokens(&app("Visual Studio Code", None));
+        assert!(tokens.contains(&"visual".to_string()));
+        assert!(tokens.contains(&"studio".to_string()));
+        assert!(tokens.contains(&"code".to_string()));
+    }
+
+    #[test]
+    fn matches_pattern_requires_enough_signal() {
+        let patterns = vec!["example".to_string()];
+        // Exact match works.
+        assert!(matches_pattern("Example", &patterns));
+        // Too little signal: both sides under four characters after compaction.
+        assert!(!matches_pattern("Ex", &patterns));
+        // Empty pattern list never matches.
+        assert!(!matches_pattern("Example", &[]));
+    }
+
+    #[test]
+    fn matches_pattern_detects_containment_on_both_sides() {
+        let patterns = vec!["exampleeditor".to_string()];
+        // Candidate contains the pattern.
+        assert!(matches_pattern("Example Editor Pro", &patterns));
+        // Pattern contains the candidate.
+        assert!(matches_pattern("ExampleEditor", &["example".to_string()]));
+    }
+
+    #[test]
+    fn publisher_patterns_include_full_publisher() {
+        let patterns = publisher_patterns(&app("Anything", Some("Some Vendor Inc.")));
+        assert!(patterns.iter().any(|p| p.contains("some vendor")));
+    }
+
+    #[test]
+    fn scanner_deduplicates_identical_paths() {
+        let target = app("Example", None);
+        let all = vec![target.clone()];
+        let mut scanner = Scanner::new(&target, &all);
+        let path = r"C:\Program Files\Example".to_string();
+        for _ in 0..3 {
+            scanner.add(
+                JunkKind::Dir,
+                path.clone(),
+                "Example".into(),
+                Some(10),
+                "install_location",
+                Confidence::High,
+                "test",
+            );
+        }
+        assert_eq!(scanner.items.len(), 1);
+    }
+
+    #[test]
+    fn scanner_skips_empty_paths() {
+        let target = app("Example", None);
+        let all = vec![target.clone()];
+        let mut scanner = Scanner::new(&target, &all);
+        scanner.add(
+            JunkKind::File,
+            "   ".into(),
+            "Example".into(),
+            None,
+            "test",
+            Confidence::High,
+            "test",
+        );
+        assert!(scanner.items.is_empty());
+    }
+
+    #[test]
+    fn scanner_drops_protected_locations() {
+        let target = app("Example", None);
+        let all = vec![target.clone()];
+        let mut scanner = Scanner::new(&target, &all);
+        // A Windows folder must never be offered as leftover.
+        scanner.add(
+            JunkKind::Dir,
+            r"C:\Windows\System32".into(),
+            "System32".into(),
+            None,
+            "test",
+            Confidence::High,
+            "test",
+        );
+        assert!(scanner.items.is_empty());
+    }
+
+    #[test]
+    fn scanner_marks_high_confidence_as_selected() {
+        let target = app("Example", None);
+        let all = vec![target.clone()];
+        let mut scanner = Scanner::new(&target, &all);
+        scanner.add(
+            JunkKind::Dir,
+            r"C:\Program Files\Example".into(),
+            "Example".into(),
+            None,
+            "install_location",
+            Confidence::High,
+            "test",
+        );
+        assert!(scanner.items[0].selected);
+    }
 }

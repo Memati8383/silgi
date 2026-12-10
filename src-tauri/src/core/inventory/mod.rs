@@ -5,6 +5,7 @@ pub mod portable;
 pub mod registry;
 pub mod steam;
 pub mod store;
+pub mod winget;
 
 use crate::core::cache;
 use crate::core::models::{AppEntry, Settings};
@@ -29,7 +30,7 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
     let include_store = settings.include_store;
     let include_portable = settings.include_portable;
 
-    let (store_apps, steam_apps, scoop_apps, choco_apps, portable_apps) =
+    let (store_apps, steam_apps, scoop_apps, choco_apps, portable_apps, winget_apps) =
         std::thread::scope(|scope| {
             let store = scope.spawn(|| {
                 if include_store {
@@ -41,6 +42,7 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
             let steam = scope.spawn(steam::read_steam_apps);
             let scoop = scope.spawn(packages::read_scoop_apps);
             let choco = scope.spawn(packages::read_chocolatey_apps);
+            let winget = scope.spawn(winget::read_winget_apps);
             let portable = scope.spawn(|| {
                 if include_portable {
                     portable::read_portable_apps(&known)
@@ -55,6 +57,7 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
                 scoop.join().unwrap_or_default(),
                 choco.join().unwrap_or_default(),
                 portable.join().unwrap_or_default(),
+                winget.join().unwrap_or_default(),
             )
         });
 
@@ -62,6 +65,21 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
     apps.extend(steam_apps);
     apps.extend(scoop_apps);
     apps.extend(choco_apps);
+
+    // `winget list` reports most of the registry inventory again. Only keep the
+    // entries winget knows about that no other source already covers, so the
+    // list does not double every installed program.
+    if !winget_apps.is_empty() {
+        let known_names: std::collections::HashSet<String> = apps
+            .iter()
+            .map(|app| app.name.trim().to_ascii_lowercase())
+            .collect();
+        apps.extend(
+            winget_apps
+                .into_iter()
+                .filter(|app| !known_names.contains(&app.name.trim().to_ascii_lowercase())),
+        );
+    }
 
     if include_portable {
         let installed_names: std::collections::HashSet<String> = apps
@@ -81,9 +99,7 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
             .into_iter()
             .filter(|app| {
                 let name = app.name.trim().to_ascii_lowercase();
-                !name.is_empty()
-                    && !installed_names.contains(&name)
-                    && !known_names.contains(&name)
+                !name.is_empty() && !installed_names.contains(&name) && !known_names.contains(&name)
             })
             .collect::<Vec<_>>();
         apps.extend(portable);
@@ -108,10 +124,10 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
     });
 
     for app in &mut apps {
-        if let Some(location) = app.install_location.as_deref() {
-            if safety::is_protected_path(std::path::Path::new(location)) {
-                app.is_protected = true;
-            }
+        if let Some(location) = app.install_location.as_deref()
+            && safety::is_protected_path(std::path::Path::new(location))
+        {
+            app.is_protected = true;
         }
     }
 

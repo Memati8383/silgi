@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, friendlyError, type AppEntry, type ProgressEvent, type Settings, type UninstallPlan, type UninstallResult } from "../api";
+import { api, friendlyError, type AppEntry, type ProgressEvent, type RunningProcess, type Settings, type UninstallPlan, type UninstallResult } from "../api";
 import { t } from "../i18n";
 import {
   appInitial,
@@ -11,6 +11,7 @@ import {
   methodLabel,
   uninstallStatusMessage,
 } from "../format";
+import { useDialog } from "../composables/useDialog";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ app: AppEntry; settings: Settings }>();
@@ -20,6 +21,8 @@ const emit = defineEmits<{
   "open-quarantine": [];
 }>();
 
+const dialogEl = ref<HTMLElement | null>(null);
+
 const plan = ref<UninstallPlan | null>(null);
 const loading = ref(true);
 const error = ref("");
@@ -27,6 +30,10 @@ const phase = ref<"plan" | "running" | "done">("plan");
 const progress = ref({ percent: 0, message: t("apps.running"), stage: "prepare" });
 const result = ref<UninstallResult | null>(null);
 const showLog = ref(false);
+const forceRunning = ref(false);
+const forcePurge = ref(false);
+const runningProcesses = ref<RunningProcess[]>([]);
+const processesLoading = ref(true);
 
 const options = ref({
   createRestorePoint: props.settings.createRestorePoint,
@@ -48,7 +55,31 @@ onMounted(async () => {
     };
   });
   await loadPlan();
+  loadProcesses();
 });
+
+async function loadProcesses() {
+  if (!props.app.installLocation) {
+    processesLoading.value = false;
+    return;
+  }
+  try {
+    runningProcesses.value = await api.listAppProcesses(props.app.id);
+  } catch {
+    runningProcesses.value = [];
+  } finally {
+    processesLoading.value = false;
+  }
+}
+
+async function closeProcess(process: RunningProcess) {
+  try {
+    await api.closeAppProcess(process.pid);
+    runningProcesses.value = runningProcesses.value.filter((p) => p.pid !== process.pid);
+  } catch (cause) {
+    error.value = friendlyError(cause);
+  }
+}
 
 onBeforeUnmount(() => {
   unlisten?.();
@@ -97,8 +128,47 @@ async function start() {
 }
 
 function close() {
-  if (phase.value === "running") return;
+  if (phase.value === "running" || forceRunning.value) return;
   emit("close");
+}
+
+// Escape / focus trap; `close` refuses to run while the uninstall is active.
+useDialog(dialogEl, close);
+
+/// No vendor uninstaller: quarantine every verified leftover (or delete them
+/// outright in purge mode) instead of pretending a removal happened.
+async function forceClean() {
+  if (!plan.value) return;
+  forceRunning.value = true;
+  error.value = "";
+  try {
+    const session = await api.forceClean(props.app.id, forcePurge.value);
+    const count = session.itemCount;
+    const fake: UninstallResult = {
+      appId: props.app.id,
+      status: "success",
+      exitCode: null,
+      message: forcePurge.value
+        ? t("apps.forcePurged", { count })
+        : t("apps.forceQuarantined", { count }),
+      log: "",
+      leftovers: plan.value.leftovers,
+      removedEntry: true,
+      rebootRequired: false,
+      cancelled: false,
+      quarantineSession: session.id || null,
+      quarantineCount: forcePurge.value ? 0 : count,
+      purgedCount: forcePurge.value ? count : 0,
+      purgedBytes: 0,
+    };
+    result.value = fake;
+    phase.value = "done";
+    emit("done", fake);
+  } catch (cause) {
+    error.value = friendlyError(cause);
+  } finally {
+    forceRunning.value = false;
+  }
 }
 
 function leftoversSummary() {
@@ -118,7 +188,7 @@ function onPurgeLeftoversChange() {
 <template>
   <Teleport to="body">
     <div class="overlay" @mousedown.self="close">
-      <div class="dialog wide" role="dialog" aria-modal="true">
+      <div ref="dialogEl" class="dialog wide" role="dialog" aria-modal="true" :aria-label="app.name" tabindex="-1">
         <div class="dialog-head">
           <img v-if="app.icon" :src="app.icon" class="app-icon" alt="" />
           <div v-else class="app-icon fallback">{{ appInitial(app.name) }}</div>
@@ -175,9 +245,54 @@ function onPurgeLeftoversChange() {
               <span>{{ t("apps.protected") }}</span>
             </div>
 
+            <div
+              v-if="runningProcesses.length"
+              class="banner warning mt-16"
+              style="flex-direction: column; align-items: stretch; gap: 8px"
+            >
+              <div class="flex" style="gap: 8px; align-items: center">
+                <Icon name="warning" />
+                <span>{{ t("apps.processes.title", { count: runningProcesses.length }) }}</span>
+              </div>
+              <div class="list">
+                <div
+                  v-for="process in runningProcesses"
+                  :key="process.pid"
+                  class="leftover"
+                  style="padding: 4px 0"
+                >
+                  <Icon name="apps" :size="13" />
+                  <div class="grow">
+                    <div class="leftover-head">
+                      <strong>{{ process.name }}</strong>
+                      <span class="badge outline mono">PID {{ process.pid }}</span>
+                    </div>
+                  </div>
+                  <button class="btn ghost" style="height: 22px" @click="closeProcess(process)">
+                    {{ t("apps.processes.close") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div v-if="plan.method === 'none'" class="banner mt-16">
               <Icon name="info" />
               <span>{{ t("apps.noUninstaller") }}</span>
+            </div>
+
+            <div v-if="plan.method === 'none'" class="section mt-16">
+              <div class="section-title">{{ t("apps.forceTitle") }}</div>
+              <p class="hint">{{ t("apps.forceHint") }}</p>
+              <div class="option-grid mt-8">
+                <label class="check block">
+                  <input v-model="forcePurge" type="checkbox" />
+                  {{ t("apps.options.purgeLeftovers") }}
+                </label>
+              </div>
+              <div v-if="forcePurge" class="banner danger mt-8">
+                <Icon name="warning" />
+                <span>{{ t("apps.options.purgeHint") }}</span>
+              </div>
             </div>
 
             <div class="option-grid">
@@ -305,7 +420,16 @@ function onPurgeLeftoversChange() {
         <div class="dialog-foot">
           <template v-if="phase === 'plan'">
             <button class="btn ghost" @click="close">{{ t("common.cancel") }}</button>
-            <button class="btn primary" :disabled="!canStart" @click="start">
+            <button
+              v-if="plan?.method === 'none'"
+              class="btn danger"
+              :disabled="forceRunning || app.isProtected"
+              @click="forceClean"
+            >
+              <Icon name="eraser" />
+              {{ forceRunning ? t("common.loading") : t("apps.force") }}
+            </button>
+            <button v-else class="btn primary" :disabled="!canStart" @click="start">
               <Icon name="trash" /> {{ t("apps.start") }}
             </button>
           </template>

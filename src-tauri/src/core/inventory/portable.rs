@@ -37,9 +37,7 @@ fn looks_like_project(dir: &Path) -> bool {
         "build.gradle",
         "composer.json",
     ];
-    MARKERS
-        .iter()
-        .any(|marker| dir.join(marker).exists())
+    MARKERS.iter().any(|marker| dir.join(marker).exists())
 }
 
 fn is_installer_like(name: &str) -> bool {
@@ -99,16 +97,17 @@ fn contains_uninstaller(dir: &Path, depth: usize) -> bool {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_file() {
-            if let Some(name) = path.file_name() {
-                if is_uninstaller(&name.to_string_lossy()) {
-                    return true;
-                }
+            if let Some(name) = path.file_name()
+                && is_uninstaller(&name.to_string_lossy())
+            {
+                return true;
             }
         } else if path.is_dir() && depth > 1 {
             dirs.push(path);
         }
     }
-    dirs.into_iter().any(|child| contains_uninstaller(&child, depth - 1))
+    dirs.into_iter()
+        .any(|child| contains_uninstaller(&child, depth - 1))
 }
 
 fn is_known_location(dir: &Path, known: &[String]) -> bool {
@@ -210,6 +209,10 @@ pub fn read_portable_apps(known_locations: &[String]) -> Vec<AppEntry> {
         }
     }
 
-    result.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    result.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     result
 }

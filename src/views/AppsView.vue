@@ -5,7 +5,10 @@ import { api } from "../api";
 import { t } from "../i18n";
 import { appInitial, formatBytes, formatDateShort, sourceLabel, uninstallStatusMessage } from "../format";
 import Icon from "../components/Icon.vue";
+import ListState from "../components/ListState.vue";
 import UninstallDialog from "../components/UninstallDialog.vue";
+import BatchDialog from "../components/BatchDialog.vue";
+import AppDetailsDialog from "../components/AppDetailsDialog.vue";
 
 const props = defineProps<{
   apps: AppEntry[];
@@ -27,6 +30,10 @@ const search = defineModel<string>("search", { default: "" });
 const filter = ref("all");
 const sort = ref("name");
 const selected = ref<AppEntry | null>(null);
+const selectionMode = ref(false);
+const checked = ref<Set<string>>(new Set());
+const batchOpen = ref(false);
+const detailsFor = ref<AppEntry | null>(null);
 
 const filters = ["all", "desktop", "store", "games", "packages", "portable"] as const;
 
@@ -89,12 +96,47 @@ function toneFor(app: AppEntry): string {
 }
 
 function open(app: AppEntry) {
+  if (selectionMode.value) {
+    toggleChecked(app);
+    return;
+  }
   selected.value = app;
 }
+
+function toggleChecked(app: AppEntry) {
+  const next = new Set(checked.value);
+  if (next.has(app.id)) next.delete(app.id);
+  else next.add(app.id);
+  checked.value = next;
+}
+
+function toggleSelectionMode() {
+  selectionMode.value = !selectionMode.value;
+  checked.value = new Set();
+}
+
+function selectAllFiltered() {
+  checked.value = new Set(filtered.value.map((app) => app.id));
+}
+
+const batchApps = computed(() =>
+  props.apps.filter((app) => checked.value.has(app.id)),
+);
+
+const batchRemovable = computed(
+  () => batchApps.value.filter((app) => !app.isProtected).length,
+);
 
 function onDone(result: UninstallResult) {
   emit("uninstalled");
   emit("notify", uninstallStatusMessage(result.status), result.status === "failed");
+}
+
+function onBatchDone() {
+  emit("uninstalled");
+  emit("notify", t("apps.batch.notifyDone"), false);
+  checked.value = new Set();
+  selectionMode.value = false;
 }
 
 function toggleFilter(value: string) {
@@ -126,7 +168,14 @@ function toggleFilter(value: string) {
     <div class="toolbar">
       <div class="search-box">
         <Icon name="search" />
-        <input v-model="search" type="search" :placeholder="t('apps.search')" />
+        <input
+          v-model="search"
+          type="search"
+          :placeholder="t('apps.search')"
+          aria-keyshortcuts="Control+K"
+          :aria-label="t('apps.search')"
+        />
+        <kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd>
       </div>
       <div class="chips">
         <button
@@ -140,6 +189,13 @@ function toggleFilter(value: string) {
         </button>
       </div>
       <div class="grow" />
+      <button
+        class="chip"
+        :class="{ active: selectionMode }"
+        @click="toggleSelectionMode"
+      >
+        <Icon name="check" :size="12" /> {{ t("apps.batch.selectMode") }}
+      </button>
       <select v-model="sort" class="select">
         <option value="name">{{ t("apps.sort.name") }}</option>
         <option value="size">{{ t("apps.sort.size") }}</option>
@@ -147,6 +203,28 @@ function toggleFilter(value: string) {
       </select>
       <button class="btn" :disabled="loading" @click="emit('refresh')">
         <Icon name="refresh" /> {{ t("common.refresh") }}
+      </button>
+    </div>
+
+    <div v-if="selectionMode" class="banner mb-8" style="margin-bottom: 12px">
+      <Icon name="check" />
+      <span class="grow">
+        {{ t("apps.batch.selectionCount", { count: checked.size }) }}
+      </span>
+      <button class="btn ghost" style="color: inherit; height: 24px" @click="selectAllFiltered">
+        {{ t("common.selectAll") }}
+      </button>
+      <button class="btn ghost" style="color: inherit; height: 24px" @click="checked = new Set()">
+        {{ t("common.deselectAll") }}
+      </button>
+      <button
+        class="btn primary"
+        style="height: 24px"
+        :disabled="batchRemovable === 0"
+        @click="batchOpen = true"
+      >
+        <Icon name="trash" :size="12" />
+        {{ t("apps.batch.start", { count: batchRemovable }) }}
       </button>
     </div>
 
@@ -166,23 +244,33 @@ function toggleFilter(value: string) {
       </button>
     </div>
 
-    <div v-if="loading" class="list">
-      <div v-for="index in 8" :key="index" class="skeleton" />
-    </div>
-
-    <div v-else-if="!filtered.length" class="empty">
-      <div class="empty-icon"><Icon name="search" /></div>
-      <div class="empty-title">{{ t("apps.noResults") }}</div>
-      <div class="empty-text">{{ t("apps.search") }}</div>
-    </div>
-
-    <div v-else class="list">
+    <ListState
+      :loading="loading"
+      :count="filtered.length"
+      empty-icon="search"
+      :empty-title="t('apps.noResults')"
+      :skeletons="8"
+    >
+      <template #empty>
+        <div class="empty-text">{{ t("apps.search") }}</div>
+      </template>
+      <div class="list">
       <div
         v-for="app in filtered"
         :key="app.id"
         class="row interactive"
+        :class="{ selected: checked.has(app.id) }"
         @click="open(app)"
       >
+        <input
+          v-if="selectionMode"
+          type="checkbox"
+          class="row-check"
+          :checked="checked.has(app.id)"
+          :aria-label="app.name"
+          @click.stop
+          @change="toggleChecked(app)"
+        />
         <img v-if="app.icon" :src="app.icon" class="app-icon" alt="" loading="lazy" />
         <div v-else class="app-icon fallback">{{ appInitial(app.name) }}</div>
 
@@ -210,6 +298,13 @@ function toggleFilter(value: string) {
 
         <div class="row-actions" @click.stop>
           <button
+            class="btn ghost icon"
+            :title="t('apps.details')"
+            @click="detailsFor = app"
+          >
+            <Icon name="info" />
+          </button>
+          <button
             v-if="app.installLocation"
             class="btn ghost icon"
             :title="t('common.openFolder')"
@@ -222,7 +317,8 @@ function toggleFilter(value: string) {
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </ListState>
 
     <UninstallDialog
       v-if="selected"
@@ -231,6 +327,25 @@ function toggleFilter(value: string) {
       @close="selected = null"
       @done="onDone"
       @open-quarantine="emit('open-quarantine')"
+    />
+
+    <BatchDialog
+      v-if="batchOpen"
+      :apps="batchApps"
+      :settings="settings"
+      @close="batchOpen = false"
+      @done="onBatchDone"
+      @open-quarantine="emit('open-quarantine')"
+    />
+
+    <AppDetailsDialog
+      v-if="detailsFor"
+      :app="detailsFor"
+      @close="detailsFor = null"
+      @uninstall="
+        selected = detailsFor;
+        detailsFor = null;
+      "
     />
   </div>
 </template>

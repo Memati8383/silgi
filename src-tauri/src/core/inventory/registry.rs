@@ -3,8 +3,8 @@ use crate::core::safety;
 use crate::core::util::short_hash;
 use regex::Regex;
 use std::path::Path;
-use winreg::enums::*;
 use winreg::RegKey;
+use winreg::enums::*;
 
 struct RegistryView {
     hive: RegKey,
@@ -67,7 +67,10 @@ fn install_date(raw: Option<String>) -> Option<String> {
 }
 
 fn guid_from(text: &str) -> Option<String> {
-    let re = Regex::new(r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}").ok()?;
+    let re = Regex::new(
+        r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}",
+    )
+    .ok()?;
     re.find(text).map(|m| m.as_str().to_uppercase())
 }
 
@@ -94,7 +97,9 @@ fn detect_installer(
         InstallerKind::Inno
     } else if combined.contains("installshield") {
         InstallerKind::InstallShield
-    } else if combined.contains("squirrel") || combined.contains("app-") && combined.contains("update.exe") {
+    } else if combined.contains("squirrel")
+        || combined.contains("app-") && combined.contains("update.exe")
+    {
         InstallerKind::Squirrel
     } else if combined.contains("uninstall.exe") {
         InstallerKind::Nsis
@@ -140,11 +145,7 @@ pub fn read_registry_apps() -> Vec<AppEntry> {
             let quiet_uninstall_string = read_string(&key, "QuietUninstallString");
             let windows_installer = read_u32(&key, "WindowsInstaller").unwrap_or(0) == 1;
             let product_code = if windows_installer {
-                guid_from(&name).or_else(|| {
-                    uninstall_string
-                        .as_deref()
-                        .and_then(guid_from)
-                })
+                guid_from(&name).or_else(|| uninstall_string.as_deref().and_then(guid_from))
             } else {
                 uninstall_string.as_deref().and_then(guid_from)
             };
@@ -208,7 +209,8 @@ pub fn read_registry_apps() -> Vec<AppEntry> {
                 is_system_component: system_component,
                 is_update,
                 parent_key_name: parent_key,
-                url: read_string(&key, "URLInfoAbout").or_else(|| read_string(&key, "URLUpdateInfo")),
+                url: read_string(&key, "URLInfoAbout")
+                    .or_else(|| read_string(&key, "URLUpdateInfo")),
                 startup_count: 0,
                 tags,
             });
@@ -216,7 +218,11 @@ pub fn read_registry_apps() -> Vec<AppEntry> {
     }
 
     // A registry key can be visible through more than one view on some systems.
-    result.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    result.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     result.dedup_by(|a, b| {
         a.id == b.id
             || (a.name.eq_ignore_ascii_case(&b.name)
@@ -238,8 +244,14 @@ mod tests {
 
     #[test]
     fn parses_install_date() {
-        assert_eq!(install_date(Some("20240131".into())).as_deref(), Some("2024-01-31"));
-        assert_eq!(install_date(Some("2024-01-31".into())).as_deref(), Some("2024-01-31"));
+        assert_eq!(
+            install_date(Some("20240131".into())).as_deref(),
+            Some("2024-01-31")
+        );
+        assert_eq!(
+            install_date(Some("2024-01-31".into())).as_deref(),
+            Some("2024-01-31")
+        );
         assert_eq!(install_date(None), None);
     }
 

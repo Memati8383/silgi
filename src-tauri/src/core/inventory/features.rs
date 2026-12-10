@@ -43,9 +43,11 @@ pub fn list_features() -> anyhow::Result<Vec<FeatureEntry>> {
         })
         .collect();
     result.sort_by(|a, b| {
-        b.enabled
-            .cmp(&a.enabled)
-            .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
+        b.enabled.cmp(&a.enabled).then_with(|| {
+            a.display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase())
+        })
     });
     Ok(result)
 }
