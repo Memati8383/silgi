@@ -26,6 +26,7 @@ component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> count-badge: "";
     in property <bool> active: false;
+    in property <bool> collapsed: false;
     callback clicked();
 
     height: 34px;
@@ -49,7 +50,7 @@ component NavItem inherits Rectangle {
             colorize: root.active ? #60A5FA : #94A3B8;
             y: (parent.height - self.height) / 2;
         }
-        Text {
+        if !root.collapsed: Text {
             text: root.label;
             color: root.active ? #F8FAFC : #94A3B8;
             font-size: 13px;
@@ -58,7 +59,7 @@ component NavItem inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if root.count-badge != "": Rectangle {
+        if !root.collapsed && root.count-badge != "": Rectangle {
             height: 20px;
             min-width: 28px;
             border-radius: 10px;
@@ -125,6 +126,7 @@ export component AppWindow inherits Window {
     // 5:Özellikler, 6:Güncellemeler, 7:Uzantılar, 8:Paketler,
     // 9:Karantina, 10:Geçmiş, 11:Ayarlar
     in-out property <int> active-tab: 0;
+    in-out property <bool> sidebar-collapsed: false;
     in-out property <int> app-filter: 0; // 0:Tümü, 1:Masaüstü, 2:Store, 3:Oyunlar, 4:Paketler, 5:Taşınabilir
     in-out property <string> search-query: "";
     in-out property <[UiRow]> rows: [];
@@ -184,8 +186,9 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         // Sidebar
         Rectangle {
-            width: 232px;
+            width: root.sidebar-collapsed ? 64px : 232px;
             background: #13161F;
+            animate width { duration: 180ms; easing: ease-in-out; }
 
             Rectangle {
                 x: parent.width - 1px;
@@ -207,7 +210,7 @@ export component AppWindow inherits Window {
                         width: 34px;
                         height: 34px;
                     }
-                    VerticalLayout {
+                    if !root.sidebar-collapsed: VerticalLayout {
                         alignment: center;
                         Text {
                             text: "Silgi";
@@ -223,29 +226,29 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Text { text: "KİTAPLIK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Anasayfa"; icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
-                NavItem { label: "Uygulamalar"; icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
-                NavItem { label: "Kalıntılar"; icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
-                NavItem { label: "İzleyici"; icon: @image-url("icons/monitor.svg"); active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
-                NavItem { label: "Başlangıç"; icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
+                if !root.sidebar-collapsed: Text { text: "KİTAPLIK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Anasayfa"; icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Uygulamalar"; icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Kalıntılar"; icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "İzleyici"; icon: @image-url("icons/monitor.svg"); active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Başlangıç"; icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
 
                 Rectangle { height: 8px; }
-                Text { text: "SİSTEM"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Windows özellikleri"; icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
-                NavItem { label: "Güncellemeler"; icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
-                NavItem { label: "Tarayıcı uzantıları"; icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
-                NavItem { label: "Paket yöneticileri"; icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
+                if !root.sidebar-collapsed: Text { text: "SİSTEM"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Windows özellikleri"; icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Güncellemeler"; icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Tarayıcı uzantıları"; icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Paket yöneticileri"; icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
 
                 Rectangle { height: 8px; }
-                Text { text: "GÜVENLİK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Karantina"; icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
-                NavItem { label: "Geçmiş"; icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
+                if !root.sidebar-collapsed: Text { text: "GÜVENLİK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Karantina"; icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Geçmiş"; icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
 
                 Rectangle { vertical-stretch: 1; }
 
-                NavItem { label: "Ayarlar"; icon: @image-url("icons/settings.svg"); active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
-                NavItem { label: "Hakkında"; icon: @image-url("icons/about.svg"); active: root.active-tab == 12; clicked => { root.active-tab = 12; root.tab-changed(12); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Ayarlar"; icon: @image-url("icons/settings.svg"); active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: "Hakkında"; icon: @image-url("icons/about.svg"); active: root.active-tab == 12; clicked => { root.active-tab = 12; root.tab-changed(12); } }
 
                 Rectangle {
                     height: 34px;
@@ -271,7 +274,7 @@ export component AppWindow inherits Window {
                             background: root.is-elevated ? #22C55E : #F59E0B;
                             y: (parent.height - self.height) / 2;
                         }
-                        Text {
+                        if !root.sidebar-collapsed: Text {
                             text: root.is-elevated ? "Yönetici izni var" : "Yönetici izni yok";
                             color: #CBD5E1;
                             font-size: 12px;
@@ -291,6 +294,27 @@ export component AppWindow inherits Window {
 
             // Top Header
             HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 8px;
+                    background: sidebar-toggle-ta.has-hover ? #1E2433 : #171B26;
+                    border-width: 1px;
+                    border-color: #272E3F;
+                    y: (parent.height - self.height) / 2;
+                    sidebar-toggle-ta := TouchArea {
+                        clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                    }
+                    Text {
+                        text: root.sidebar-collapsed ? "»" : "«";
+                        color: #CBD5E1;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 2px;

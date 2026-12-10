@@ -6,7 +6,6 @@ use crate::core::models::{
 use crate::core::{
     cache, inventory, junk, paths, quarantine, safety, settings, startup, uninstall, util,
 };
-use tauri::{AppHandle, Emitter};
 
 const SECONDARY_TTL_SECS: u64 = 300;
 const SYSTEM_TTL_SECS: u64 = 600;
@@ -21,7 +20,6 @@ fn find_app(id: &str, cfg: &Settings) -> Result<(AppEntry, Vec<AppEntry>), Strin
     Ok((app, apps))
 }
 
-#[tauri::command]
 pub fn app_info() -> AppInfo {
     AppInfo {
         name: "Silgi".into(),
@@ -33,12 +31,10 @@ pub fn app_info() -> AppInfo {
     }
 }
 
-#[tauri::command]
 pub fn get_settings() -> Settings {
     settings::load()
 }
 
-#[tauri::command]
 pub fn save_settings(next: Settings) -> Result<Settings, String> {
     let previous = settings::load();
     settings::save(&next).map_err(|error| error.to_string())?;
@@ -50,7 +46,6 @@ pub fn save_settings(next: Settings) -> Result<Settings, String> {
     Ok(next)
 }
 
-#[tauri::command(async)]
 pub fn list_apps(force: Option<bool>) -> Vec<AppEntry> {
     let cfg = settings::load();
     let mut apps = inventory::list_apps_cached(&cfg, force.unwrap_or(false));
@@ -60,23 +55,19 @@ pub fn list_apps(force: Option<bool>) -> Vec<AppEntry> {
     apps
 }
 
-#[tauri::command(async)]
 pub fn scan_leftovers(app_id: String) -> Result<Vec<JunkItem>, String> {
     let cfg = settings::load();
     let (app, apps) = find_app(&app_id, &cfg)?;
     Ok(junk::scan_leftovers(&app, &apps))
 }
 
-#[tauri::command(async)]
 pub fn plan_uninstall(app_id: String) -> Result<UninstallPlan, String> {
     let cfg = settings::load();
     let (app, apps) = find_app(&app_id, &cfg)?;
     Ok(uninstall::build_plan(&app, &apps, &cfg))
 }
 
-#[tauri::command]
 pub async fn uninstall_app(
-    handle: AppHandle,
     app_id: String,
     options: UninstallOptions,
 ) -> Result<UninstallResult, String> {
@@ -86,11 +77,9 @@ pub async fn uninstall_app(
     let app_name = app.name.clone();
     let publisher = app.publisher.clone();
     tracing::info!(app = %app_name, id = %app_id, "uninstall started");
-
-    let progress_handle = handle.clone();
     let result = tokio::task::spawn_blocking(move || {
-        uninstall::run(&app, &all_apps, &options, |event| {
-            let _ = progress_handle.emit("uninstall-progress", &event);
+        uninstall::run(&app, &all_apps, &options, |_event| {
+            
         })
     })
     .await
@@ -129,13 +118,12 @@ pub async fn uninstall_app(
     cache::invalidate("startup");
     cache::invalidate("packages");
     cache::invalidate("updates");
-    let _ = handle.emit("uninstall-finished", &result);
+    
     Ok(result)
 }
 
 /// Build the removal plan for a set of applications in one pass so the UI can
 /// show a single confirmation before anything runs.
-#[tauri::command(async)]
 pub fn plan_batch(app_ids: Vec<String>) -> Result<Vec<UninstallPlan>, String> {
     let cfg = settings::load();
     let apps = inventory::list_apps_cached(&cfg, false);
@@ -166,9 +154,7 @@ pub struct BatchProgress {
 /// Uninstall several applications one after another. Progress is reported both
 /// per application (existing `uninstall-progress` events) and for the batch as
 /// a whole (`batch-progress`), so the UI can show "3 of 7".
-#[tauri::command]
 pub async fn uninstall_batch(
-    handle: AppHandle,
     app_ids: Vec<String>,
     options: UninstallOptions,
 ) -> Result<Vec<UninstallResult>, String> {
@@ -186,30 +172,17 @@ pub async fn uninstall_batch(
         };
         let app_name = app.name.clone();
         let publisher = app.publisher.clone();
-        let progress_handle = handle.clone();
         let base = index as f64 / total as f64;
 
-        let _ = handle.emit(
-            "batch-progress",
-            &BatchProgress {
-                app_id: id.clone(),
-                app_name: app_name.clone(),
-                index: index + 1,
-                total,
-                percent: base,
-                done: false,
-                error: None,
-            },
-        );
+        
 
         // Each app re-reads the inventory through find_app-free lookup, but the
         // cached list above is still valid within this batch run.
         let apps_for_run = apps.clone();
-        let progress_emit = progress_handle.clone();
         let run_options = options.clone();
         let result = tokio::task::spawn_blocking(move || {
-            uninstall::run(&app, &apps_for_run, &run_options, |event| {
-                let _ = progress_emit.emit("uninstall-progress", &event);
+            uninstall::run(&app, &apps_for_run, &run_options, |_event| {
+                
             })
         })
         .await
@@ -242,18 +215,7 @@ pub async fn uninstall_batch(
         } else {
             None
         };
-        let _ = handle.emit(
-            "batch-progress",
-            &BatchProgress {
-                app_id: id.clone(),
-                app_name,
-                index: index + 1,
-                total,
-                percent: (index + 1) as f64 / total as f64,
-                done: true,
-                error: batch_error,
-            },
-        );
+        
         results.push(result);
     }
 
@@ -266,7 +228,6 @@ pub async fn uninstall_batch(
 
 /// Processes running from an application's install folder. Shown before an
 /// uninstall so locked files can be released first.
-#[tauri::command(async)]
 pub fn list_app_processes(
     app_id: String,
 ) -> Result<Vec<crate::core::processes::RunningProcess>, String> {
@@ -276,7 +237,6 @@ pub fn list_app_processes(
     Ok(crate::core::processes::processes_in_folder(&folder))
 }
 
-#[tauri::command(async)]
 pub fn close_app_process(pid: u32) -> Result<(), String> {
     crate::core::processes::close_process(pid)
 }
@@ -284,7 +244,6 @@ pub fn close_app_process(pid: u32) -> Result<(), String> {
 /// Force cleanup: no vendor uninstaller ran (or it failed), so Silgi removes/// the evidence directly. Every item still goes through the same safety checks
 /// and the quarantine path — the registry uninstall entry is exported with
 /// `reg export` first, so this stays reversible.
-#[tauri::command(async)]
 pub fn force_clean(
     app_id: String,
     purge: Option<bool>,
@@ -383,7 +342,6 @@ fn resolve_leftovers(
     }
 }
 
-#[tauri::command(async)]
 pub fn quarantine_leftovers(
     app_id: String,
     items: Vec<JunkItem>,
@@ -397,7 +355,6 @@ pub fn quarantine_leftovers(
     quarantine::quarantine(&app, &verified).map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn purge_leftovers(app_id: String, items: Vec<JunkItem>) -> Result<PurgeResult, String> {
     let requested: std::collections::HashSet<String> =
         items.into_iter().map(|item| item.id).collect();
@@ -408,22 +365,18 @@ pub fn purge_leftovers(app_id: String, items: Vec<JunkItem>) -> Result<PurgeResu
     Ok(quarantine::purge(&app, &verified))
 }
 
-#[tauri::command(async)]
 pub fn list_quarantine() -> Vec<QuarantineSession> {
     quarantine::list_sessions()
 }
 
-#[tauri::command(async)]
 pub fn restore_quarantine(id: String) -> Result<Vec<String>, String> {
     quarantine::restore(&id).map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn delete_quarantine(id: String) -> Result<(), String> {
     quarantine::delete_session(&id).map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn prune_quarantine(days: u32) -> Result<usize, String> {
     let cutoff = chrono::Local::now() - chrono::Duration::days(days as i64);
     let mut removed = 0;
@@ -440,7 +393,6 @@ pub fn prune_quarantine(days: u32) -> Result<usize, String> {
     Ok(removed)
 }
 
-#[tauri::command(async)]
 pub fn list_startup(force: Option<bool>) -> Vec<StartupEntry> {
     cache::cached(
         "startup",
@@ -450,40 +402,34 @@ pub fn list_startup(force: Option<bool>) -> Vec<StartupEntry> {
     )
 }
 
-#[tauri::command(async)]
 pub fn set_startup(id: String, enabled: bool) -> Result<(), String> {
     startup::toggle_startup(&id, enabled).map_err(|error| error.to_string())?;
     cache::invalidate("startup");
     Ok(())
 }
 
-#[tauri::command(async)]
 pub fn open_startup_folder(path: String) {
     startup::open_folder(&path);
 }
 
-#[tauri::command(async)]
 pub fn list_features(force: Option<bool>) -> Result<Vec<FeatureEntry>, String> {
     cache::cached_result("features", SYSTEM_TTL_SECS, force.unwrap_or(false), || {
         inventory::features::list_features().map_err(|error| error.to_string())
     })
 }
 
-#[tauri::command(async)]
 pub fn set_feature(name: String, enabled: bool) -> Result<String, String> {
     let outcome = inventory::features::set_feature(&name, enabled);
     cache::invalidate("features");
     outcome.map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn list_updates(force: Option<bool>) -> Result<Vec<UpdateEntry>, String> {
     cache::cached_result("updates", SYSTEM_TTL_SECS, force.unwrap_or(false), || {
         inventory::features::list_updates().map_err(|error| error.to_string())
     })
 }
 
-#[tauri::command(async)]
 pub fn uninstall_update(kb: String) -> Result<String, String> {
     let number = kb
         .trim()
@@ -508,7 +454,6 @@ pub fn uninstall_update(kb: String) -> Result<String, String> {
     Ok(log)
 }
 
-#[tauri::command(async)]
 pub fn list_extensions(force: Option<bool>) -> Vec<ExtensionEntry> {
     cache::cached(
         "extensions",
@@ -518,7 +463,6 @@ pub fn list_extensions(force: Option<bool>) -> Vec<ExtensionEntry> {
     )
 }
 
-#[tauri::command(async)]
 pub fn set_extension(id: String, enabled: bool) -> Result<(), String> {
     inventory::extensions::set_extension_enabled(&id, enabled)
         .map_err(|error| error.to_string())?;
@@ -526,14 +470,12 @@ pub fn set_extension(id: String, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
 pub fn remove_extension(id: String) -> Result<(), String> {
     inventory::extensions::remove_extension(&id).map_err(|error| error.to_string())?;
     cache::invalidate("extensions");
     Ok(())
 }
 
-#[tauri::command(async)]
 pub fn list_packages(force: Option<bool>) -> Vec<PackageEntry> {
     cache::cached(
         "packages",
@@ -559,7 +501,6 @@ fn safe_package_name(name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-#[tauri::command(async)]
 pub fn uninstall_package(manager: String, name: String) -> Result<String, String> {
     let name = safe_package_name(&name)?;
     let command = match manager.to_ascii_lowercase().as_str() {
@@ -580,31 +521,26 @@ pub fn uninstall_package(manager: String, name: String) -> Result<String, String
     Ok(log)
 }
 
-#[tauri::command]
 pub fn list_history() -> Vec<HistoryEntry> {
     settings::load_history()
 }
 
 /// Run an installer while snapshotting the system around it, then report
 /// everything the installer created.
-#[tauri::command(async)]
 pub fn monitor_install(installer: String) -> Result<crate::core::monitor::MonitorSession, String> {
     crate::core::monitor::monitor_install(&installer)
 }
 
-#[tauri::command(async)]
 pub fn list_monitor_sessions() -> Vec<crate::core::monitor::MonitorSession> {
     crate::core::monitor::list_sessions()
 }
 
-#[tauri::command(async)]
 pub fn delete_monitor_session(id: String) -> Result<(), String> {
     crate::core::monitor::delete_session(&id)
 }
 
 /// Re-scan a monitor session as removable leftovers so it can be quarantined
 /// or purged through the existing safety-checked paths.
-#[tauri::command(async)]
 pub fn monitor_leftovers(session_id: String) -> Result<Vec<JunkItem>, String> {
     let sessions = crate::core::monitor::list_sessions();
     let session = sessions
@@ -620,7 +556,6 @@ pub fn monitor_leftovers(session_id: String) -> Result<Vec<JunkItem>, String> {
 /// Render the removal history as a Markdown report the user can keep or share.
 /// Nothing leaves the machine: the caller writes the returned text wherever
 /// the user chooses.
-#[tauri::command(async)]
 pub fn export_report(format: Option<String>) -> Result<String, String> {
     let history = settings::load_history();
     if history.is_empty() {
@@ -681,7 +616,6 @@ pub fn export_report(format: Option<String>) -> Result<String, String> {
 
 /// Check GitHub Releases for a newer version. Opt-in from settings; the app
 /// itself still makes no other network calls.
-#[tauri::command]
 pub async fn check_for_update() -> Result<Option<String>, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
@@ -713,7 +647,6 @@ pub async fn check_for_update() -> Result<Option<String>, String> {
 
 /// Write a text file the user picked with the save dialog. The path comes
 /// from Tauri's own dialog, and content is only what Silgi rendered.
-#[tauri::command]
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     let target = std::path::Path::new(&path);
     if !target.is_absolute()
@@ -748,12 +681,10 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(target, content).map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn clear_history() -> Result<(), String> {
     settings::clear_history().map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
 pub fn relaunch_elevated() -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let script = format!(
@@ -764,7 +695,6 @@ pub fn relaunch_elevated() -> Result<bool, String> {
     std::process::exit(0);
 }
 
-#[tauri::command(async)]
 pub fn open_in_explorer(path: String) {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -775,7 +705,6 @@ pub fn open_in_explorer(path: String) {
         .spawn();
 }
 
-#[tauri::command]
 pub fn is_elevated() -> bool {
     safety::is_elevated()
 }
