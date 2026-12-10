@@ -343,12 +343,12 @@ pub fn open_folder(path: &str) {
     } else {
         target.parent().map(|p| p.to_path_buf()).unwrap_or_default()
     };
-    let _ = crate::core::util::run_command_line(
-        &format!("explorer.exe \"{}\"", folder.to_string_lossy()),
-        None,
-        false,
-        std::time::Duration::from_secs(5),
-    );
+    if folder.as_os_str().is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(&folder)
+        .spawn();
 }
 
 #[allow(dead_code)]

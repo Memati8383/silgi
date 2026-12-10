@@ -766,12 +766,13 @@ pub fn relaunch_elevated() -> Result<bool, String> {
 
 #[tauri::command(async)]
 pub fn open_in_explorer(path: String) {
-    let _ = util::run_command_line(
-        &format!("explorer.exe \"{}\"", path.replace('"', "")),
-        None,
-        true,
-        std::time::Duration::from_secs(5),
-    );
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(trimmed)
+        .spawn();
 }
 
 #[tauri::command]

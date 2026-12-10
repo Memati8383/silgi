@@ -67,10 +67,9 @@ pub fn read_scoop_apps() -> Vec<AppEntry> {
             publisher: Some("Scoop".into()),
             install_location: Some(location.to_string_lossy().to_string()),
             install_source: None,
-            uninstall_string: Some(format!(
-                "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"scoop uninstall {}\"",
-                name.replace('"', "")
-            )),
+            uninstall_string: is_safe_pkg_name(&name).then(|| {
+                format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"scoop uninstall {name}\"")
+            }),
             quiet_uninstall_string: None,
             display_icon: None,
             icon: None,
@@ -136,7 +135,7 @@ pub fn read_chocolatey_apps() -> Vec<AppEntry> {
             publisher: Some("Chocolatey".into()),
             install_location: Some(entry.path().to_string_lossy().to_string()),
             install_source: None,
-            uninstall_string: Some(format!("choco uninstall {} -y", name)),
+            uninstall_string: is_safe_pkg_name(&name).then(|| format!("choco uninstall {name} -y")),
             quiet_uninstall_string: None,
             display_icon: None,
             icon: None,
@@ -245,4 +244,11 @@ pub fn list_packages() -> Vec<PackageEntry> {
 #[allow(dead_code)]
 fn package_id(manager: &str, name: &str) -> String {
     format!("{manager}:{}", short_hash(name))
+}
+
+fn is_safe_pkg_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'))
 }

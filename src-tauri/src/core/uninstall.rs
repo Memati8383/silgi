@@ -349,7 +349,14 @@ where
                 .strip_prefix("KB")
                 .or_else(|| app.name.strip_prefix("kb"))
                 .unwrap_or(&app.name)
+                .trim()
                 .to_string();
+            if kb.is_empty() || !kb.chars().all(|c| c.is_ascii_digit()) {
+                result.status = "failed".to_string();
+                result.message = format!("Invalid KB identifier: {}", app.name);
+                emit_progress(&emit, &app.id, "done", &result.message, 1.0, true, Some(result.message.clone()));
+                return result;
+            }
             let command = format!("wusa.exe /uninstall /kb:{kb} /quiet /norestart");
             emit_progress(
                 &emit,
