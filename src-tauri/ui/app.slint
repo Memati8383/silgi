@@ -589,11 +589,65 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Bakım ve Veri"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: "Genel"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
                         HorizontalLayout {
-                            spacing: 10px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Uygulama dili"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Arayüz metinleri için tercih edilen dil (tr / en)."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Button {
+                                text: root.cfg-language == "en" ? "English" : "Türkçe";
+                                width: 96px;
+                                clicked => {
+                                    root.cfg-language = root.cfg-language == "en" ? "tr" : "en";
+                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: "Bakım ve Veri"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Önbellek ve geçmiş"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Tarama önbelleğini veya işlem geçmişini temizleyin."; color: #94A3B8; font-size: 11.5px; }
+                            }
                             Button { text: "Önbelleği Temizle"; clicked => { root.clear-cache-clicked(); } }
                             Button { text: "Geçmişi Temizle"; clicked => { root.clear-history-clicked(); } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Varsayılan ayarlar"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Tüm ayarları önerilen başlangıç değerlerine döndürür."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Button {
+                                text: "Varsayılanlara Sıfırla";
+                                clicked => {
+                                    root.cfg-quarantine-days = 30;
+                                    root.cfg-restore-point = true;
+                                    root.cfg-quarantine-leftovers = true;
+                                    root.cfg-language = "tr";
+                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                }
+                            }
                         }
                     }
                 }
