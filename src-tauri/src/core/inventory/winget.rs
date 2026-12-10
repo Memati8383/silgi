@@ -64,18 +64,10 @@ fn decode_output(bytes: &[u8]) -> String {
                 .collect::<Vec<_>>(),
         );
     }
-    // No BOM but mostly NUL bytes: still UTF-16LE (winget's usual redirect).
+    // No BOM but mostly NUL high bytes: still UTF-16LE (winget's usual redirect).
     let sample = &bytes[..bytes.len().min(64)];
-    if sample.len() >= 4
-        && sample
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .filter(|c| c[1] == 0)
-            .count()
-            * 2
-            >= sample.len()
-    {
+    let (pairs, _) = sample.as_chunks::<2>();
+    if pairs.len() >= 2 && pairs.iter().filter(|c| c[1] == 0).count() * 2 >= pairs.len() {
         return String::from_utf16_lossy(
             &bytes
                 .as_chunks::<2>()

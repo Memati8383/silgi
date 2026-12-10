@@ -195,7 +195,8 @@ fn quarantine_one(
         JunkKind::Service => {
             let config = run_checked("sc.exe", &["qc", &item.path])?;
             let stored = registry_dir.join(format!("{index:04}-service.txt"));
-            let _ = fs::write(&stored, config);
+            fs::write(&stored, config)
+                .with_context(|| format!("failed to write service backup {}", stored.display()))?;
             let _ = crate::core::util::run_capture("sc.exe", &["stop", &item.path]);
             // 1060 = service does not exist, 1072 = already marked for delete.
             run_checked_allow_missing("sc.exe", &["delete", &item.path], &[1060, 1072])?;
@@ -211,7 +212,8 @@ fn quarantine_one(
         JunkKind::Task => {
             let stored = registry_dir.join(format!("{index:04}-task.xml"));
             let xml = run_checked("schtasks.exe", &["/Query", "/TN", &item.path, "/XML"])?;
-            let _ = fs::write(&stored, xml);
+            fs::write(&stored, xml)
+                .with_context(|| format!("failed to write task backup {}", stored.display()))?;
             run_checked("schtasks.exe", &["/Delete", "/TN", &item.path, "/F"])?;
             Ok(Some(QuarantineItem {
                 kind: item.kind,
@@ -657,7 +659,9 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
         }
     }
 
-    session.restored = true;
+    if warnings.is_empty() {
+        session.restored = true;
+    }
     let _ = crate::core::util::write_json_atomic(&manifest_path, &session);
     Ok(warnings)
 }

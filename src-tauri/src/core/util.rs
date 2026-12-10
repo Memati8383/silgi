@@ -57,6 +57,7 @@ pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<
 /// is considered abandoned (crashed owner) and is broken.
 pub struct StateLock {
     path: PathBuf,
+    owned: bool,
 }
 
 const LOCK_STALE: Duration = Duration::from_secs(10);
@@ -71,7 +72,7 @@ impl StateLock {
                 .create_new(true)
                 .open(&path)
             {
-                Ok(_) => return Ok(StateLock { path }),
+                Ok(_) => return Ok(StateLock { path, owned: true }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let stale = fs::metadata(&path)
                         .and_then(|meta| meta.modified())
@@ -90,7 +91,7 @@ impl StateLock {
                             path = %path.display(),
                             "state lock still held after 5s; proceeding anyway"
                         );
-                        return Ok(StateLock { path });
+                        return Ok(StateLock { path, owned: false });
                     }
                     std::thread::sleep(Duration::from_millis(50));
                 }
@@ -105,7 +106,9 @@ impl StateLock {
 
 impl Drop for StateLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if self.owned {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -518,12 +521,9 @@ fn decode_child_output(bytes: &[u8]) -> String {
     }
     let sample = &bytes[..bytes.len().min(128)];
     let (pairs, _) = sample.as_chunks::<2>();
-    // No BOM but the high byte of every pair is NUL: still UTF-16LE, the usual
-    // result of redirecting a console app that thinks it is a terminal.
-    if sample.len() >= 4
-        && sample.len().is_multiple_of(2)
-        && pairs.iter().filter(|pair| pair[1] == 0).count() * 2 >= sample.len()
-    {
+    // No BOM but mostly NUL high bytes: still UTF-16LE, the usual result of
+    // redirecting a console app that thinks it is a terminal.
+    if pairs.len() >= 2 && pairs.iter().filter(|pair| pair[1] == 0).count() * 2 >= pairs.len() {
         return String::from_utf16_lossy(&decode_utf16(bytes, u16::from_le_bytes));
     }
     String::from_utf8_lossy(bytes).into_owned()
@@ -543,12 +543,16 @@ pub fn powershell_json_value(script: &str) -> Result<serde_json::Value> {
 }
 
 pub fn open_url(url: &str) -> Result<()> {
-    let _ = run_command_line(
-        &format!("start \"\" \"{url}\""),
-        None,
-        true,
-        Duration::from_secs(10),
-    )?;
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        anyhow::bail!("unsupported or invalid URL");
+    }
+    std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", trimmed])
+        .spawn()
+        .context("failed to open URL")?;
     Ok(())
 }
 
