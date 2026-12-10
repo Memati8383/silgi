@@ -616,6 +616,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = commands::open_in_explorer(path.to_string());
     });
 
+    ui.on_open_url(move |url| {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url.as_str()])
+            .spawn();
+    });
+
     ui.on_relaunch_elevated(move || {
         let _ = commands::relaunch_elevated();
     });

@@ -167,6 +167,7 @@ export component AppWindow inherits Window {
     callback toggle-row(string, bool);
     callback remove-row(string);
     callback open-folder(string);
+    callback open-url(string);
     callback relaunch-elevated();
     callback save-settings(int, bool, bool, string);
     callback clear-history-clicked();
@@ -754,6 +755,136 @@ export component AppWindow inherits Window {
                         HorizontalLayout { Text { text: "Platform"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Windows (x64)"; color: #F8FAFC; font-size: 12.5px; } }
                         HorizontalLayout { Text { text: "Desteklenen Kaynaklar"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Registry, Store, Steam, Winget, Scoop, Chocolatey"; color: #F8FAFC; font-size: 12.5px; } }
                         HorizontalLayout { Text { text: "Lisans"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "MIT"; color: #F8FAFC; font-size: 12.5px; } }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+                        Text { text: "Geliştirici & Sosyal Medya"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            // Instagram Custom Button Card
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 54px;
+                                border-radius: 10px;
+                                background: ig-touch.has-hover ? #2A1B2E : #1E1826;
+                                border-width: 1px;
+                                border-color: ig-touch.has-hover ? #E1306C : #4C243B;
+                                animate background { duration: 150ms; }
+                                animate border-color { duration: 150ms; }
+
+                                ig-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.open-url("https://instagram.com/ferit22901");
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 12px;
+                                    alignment: start;
+
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 8px;
+                                        background: #E1306C;
+                                        Text {
+                                            text: "IG";
+                                            color: #FFFFFF;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+                                        horizontal-stretch: 1;
+                                        Text { text: "Instagram"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                        Text { text: "@ferit22901"; color: #F472B6; font-size: 11.5px; }
+                                    }
+
+                                    Text {
+                                        text: "↗";
+                                        color: #94A3B8;
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // GitHub Custom Button Card
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 54px;
+                                border-radius: 10px;
+                                background: gh-touch.has-hover ? #1F2937 : #161B22;
+                                border-width: 1px;
+                                border-color: gh-touch.has-hover ? #60A5FA : #30363D;
+                                animate background { duration: 150ms; }
+                                animate border-color { duration: 150ms; }
+
+                                gh-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.open-url("https://github.com/Memati8383");
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 12px;
+                                    alignment: start;
+
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 8px;
+                                        background: #24292F;
+                                        border-width: 1px;
+                                        border-color: #484F58;
+                                        Text {
+                                            text: "GH";
+                                            color: #FFFFFF;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+                                        horizontal-stretch: 1;
+                                        Text { text: "GitHub"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                        Text { text: "Memati8383"; color: #93C5FD; font-size: 11.5px; }
+                                    }
+
+                                    Text {
+                                        text: "↗";
+                                        color: #94A3B8;
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
