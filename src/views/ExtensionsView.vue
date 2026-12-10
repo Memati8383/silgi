@@ -17,11 +17,11 @@ const busy = ref<Set<string>>(new Set());
 
 onMounted(load);
 
-async function load() {
+async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    extensions.value = await api.listExtensions();
+    extensions.value = await api.listExtensions(force);
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -84,7 +84,7 @@ async function toggle(extension: ExtensionEntry) {
         </button>
       </div>
       <div class="grow" />
-      <button class="btn" :disabled="loading" @click="load">
+      <button class="btn" :disabled="loading" @click="load(true)">
         <Icon name="refresh" /> {{ t("common.refresh") }}
       </button>
     </div>

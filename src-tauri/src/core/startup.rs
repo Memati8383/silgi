@@ -181,11 +181,30 @@ fn scan_tasks(out: &mut Vec<StartupEntry>) {
 
 pub fn list_startup() -> Vec<StartupEntry> {
     let disabled = read_disabled();
-    let mut out = Vec::new();
-    scan_registry(&mut out, &disabled);
-    scan_folders(&mut out);
-    scan_services(&mut out);
-    scan_tasks(&mut out);
+    let (mut out, services, tasks) = std::thread::scope(|scope| {
+        let services = scope.spawn(|| {
+            let mut entries = Vec::new();
+            scan_services(&mut entries);
+            entries
+        });
+        let tasks = scope.spawn(|| {
+            let mut entries = Vec::new();
+            scan_tasks(&mut entries);
+            entries
+        });
+
+        let mut entries = Vec::new();
+        scan_registry(&mut entries, &disabled);
+        scan_folders(&mut entries);
+
+        (
+            entries,
+            services.join().unwrap_or_default(),
+            tasks.join().unwrap_or_default(),
+        )
+    });
+    out.extend(services);
+    out.extend(tasks);
     out.sort_by(|a, b| {
         let rank = |kind: StartupKind| match kind {
             StartupKind::Registry => 0,

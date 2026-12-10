@@ -4,12 +4,15 @@ use crate::core::models::{
     UninstallResult, UpdateEntry,
 };
 use crate::core::{
-    inventory, junk, paths, quarantine, safety, settings, startup, uninstall, util,
+    cache, inventory, junk, paths, quarantine, safety, settings, startup, uninstall, util,
 };
 use tauri::{AppHandle, Emitter};
 
+const SECONDARY_TTL_SECS: u64 = 300;
+const SYSTEM_TTL_SECS: u64 = 600;
+
 fn find_app(id: &str, cfg: &Settings) -> Result<(AppEntry, Vec<AppEntry>), String> {
-    let apps = inventory::list_apps(cfg);
+    let apps = inventory::list_apps_cached(cfg, false);
     let app = apps
         .iter()
         .find(|app| app.id == id)
@@ -37,14 +40,20 @@ pub fn get_settings() -> Settings {
 
 #[tauri::command]
 pub fn save_settings(next: Settings) -> Result<Settings, String> {
+    let previous = settings::load();
     settings::save(&next).map_err(|error| error.to_string())?;
+    if previous.include_store != next.include_store
+        || previous.include_portable != next.include_portable
+    {
+        inventory::invalidate_cache();
+    }
     Ok(next)
 }
 
 #[tauri::command]
-pub fn list_apps() -> Vec<AppEntry> {
+pub fn list_apps(force: Option<bool>) -> Vec<AppEntry> {
     let cfg = settings::load();
-    let mut apps = inventory::list_apps(&cfg);
+    let mut apps = inventory::list_apps_cached(&cfg, force.unwrap_or(false));
     if !cfg.include_hidden {
         apps.retain(|app| !app.is_hidden);
     }
@@ -107,6 +116,10 @@ pub async fn uninstall_app(
         },
     };
     let _ = settings::add_history(entry);
+    inventory::invalidate_cache();
+    cache::invalidate("startup");
+    cache::invalidate("packages");
+    cache::invalidate("updates");
     let _ = handle.emit("uninstall-finished", &result);
     Ok(result)
 }
@@ -179,13 +192,17 @@ pub fn prune_quarantine(days: u32) -> Result<usize, String> {
 }
 
 #[tauri::command]
-pub fn list_startup() -> Vec<StartupEntry> {
-    startup::list_startup()
+pub fn list_startup(force: Option<bool>) -> Vec<StartupEntry> {
+    cache::cached("startup", SECONDARY_TTL_SECS, force.unwrap_or(false), || {
+        startup::list_startup()
+    })
 }
 
 #[tauri::command]
 pub fn set_startup(id: String, enabled: bool) -> Result<(), String> {
-    startup::toggle_startup(&id, enabled).map_err(|error| error.to_string())
+    startup::toggle_startup(&id, enabled).map_err(|error| error.to_string())?;
+    cache::invalidate("startup");
+    Ok(())
 }
 
 #[tauri::command]
@@ -194,18 +211,30 @@ pub fn open_startup_folder(path: String) {
 }
 
 #[tauri::command]
-pub fn list_features() -> Result<Vec<FeatureEntry>, String> {
-    inventory::features::list_features().map_err(|error| error.to_string())
+pub fn list_features(force: Option<bool>) -> Result<Vec<FeatureEntry>, String> {
+    cache::cached_result(
+        "features",
+        SYSTEM_TTL_SECS,
+        force.unwrap_or(false),
+        || inventory::features::list_features().map_err(|error| error.to_string()),
+    )
 }
 
 #[tauri::command]
 pub fn set_feature(name: String, enabled: bool) -> Result<String, String> {
-    inventory::features::set_feature(&name, enabled).map_err(|error| error.to_string())
+    let outcome = inventory::features::set_feature(&name, enabled);
+    cache::invalidate("features");
+    outcome.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn list_updates() -> Result<Vec<UpdateEntry>, String> {
-    inventory::features::list_updates().map_err(|error| error.to_string())
+pub fn list_updates(force: Option<bool>) -> Result<Vec<UpdateEntry>, String> {
+    cache::cached_result(
+        "updates",
+        SYSTEM_TTL_SECS,
+        force.unwrap_or(false),
+        || inventory::features::list_updates().map_err(|error| error.to_string()),
+    )
 }
 
 #[tauri::command]
@@ -229,22 +258,36 @@ pub fn uninstall_update(kb: String) -> Result<String, String> {
     if outcome.timed_out {
         log.push_str("\nKomut zaman aşımına uğradı.");
     }
+    cache::invalidate("updates");
     Ok(log)
 }
 
 #[tauri::command]
-pub fn list_extensions() -> Vec<ExtensionEntry> {
-    inventory::extensions::list_extensions()
+pub fn list_extensions(force: Option<bool>) -> Vec<ExtensionEntry> {
+    cache::cached(
+        "extensions",
+        SECONDARY_TTL_SECS,
+        force.unwrap_or(false),
+        inventory::extensions::list_extensions,
+    )
 }
 
 #[tauri::command]
 pub fn set_extension(id: String, enabled: bool) -> Result<(), String> {
-    inventory::extensions::set_extension_enabled(&id, enabled).map_err(|error| error.to_string())
+    inventory::extensions::set_extension_enabled(&id, enabled)
+        .map_err(|error| error.to_string())?;
+    cache::invalidate("extensions");
+    Ok(())
 }
 
 #[tauri::command]
-pub fn list_packages() -> Vec<PackageEntry> {
-    inventory::packages::list_packages()
+pub fn list_packages(force: Option<bool>) -> Vec<PackageEntry> {
+    cache::cached(
+        "packages",
+        SECONDARY_TTL_SECS,
+        force.unwrap_or(false),
+        inventory::packages::list_packages,
+    )
 }
 
 #[tauri::command]
@@ -265,6 +308,8 @@ pub fn uninstall_package(manager: String, name: String) -> Result<String, String
     if outcome.timed_out {
         log.push_str("\nKomut zaman aşımına uğradı.");
     }
+    cache::invalidate("packages");
+    inventory::invalidate_cache();
     Ok(log)
 }
 

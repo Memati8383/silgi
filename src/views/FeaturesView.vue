@@ -18,11 +18,11 @@ const busy = ref<Set<string>>(new Set());
 
 onMounted(load);
 
-async function load() {
+async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    features.value = await api.listFeatures();
+    features.value = await api.listFeatures(force);
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -86,7 +86,7 @@ async function toggle(feature: FeatureEntry) {
         </button>
       </div>
       <div class="grow" />
-      <button class="btn" :disabled="loading" @click="load">
+      <button class="btn" :disabled="loading" @click="load(true)">
         <Icon name="refresh" /> {{ t("common.refresh") }}
       </button>
     </div>

@@ -20,11 +20,11 @@ const kinds: Array<"all" | StartupKind> = ["all", "registry", "folder", "service
 
 onMounted(load);
 
-async function load() {
+async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    entries.value = await api.listStartup();
+    entries.value = await api.listStartup(force);
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -88,7 +88,7 @@ async function toggle(entry: StartupEntry) {
         </button>
       </div>
       <div class="grow" />
-      <button class="btn" :disabled="loading" @click="load">
+      <button class="btn" :disabled="loading" @click="load(true)">
         <Icon name="refresh" /> {{ t("common.refresh") }}
       </button>
     </div>

@@ -104,6 +104,30 @@ three things differently:
    `reg export`, restorable at any time) or, in permanent cleanup mode, deletes them outright. Both
    modes apply the same protected-path and protected-registry checks.
 
+## Performance
+
+Inventory and system scans are the expensive part of an uninstaller, so Silgi runs independent
+sources in parallel and caches the result on disk for a short time:
+
+- Registry, Store, Steam, Scoop, Chocolatey and portable-app scans run concurrently.
+- Startup services/tasks and leftover services/tasks run alongside the fast registry and filesystem
+  checks instead of blocking them.
+- Inventory is cached for 10 minutes; startup, updates, extensions and packages for 5–10 minutes.
+  Every refresh button, uninstall and toggle bypasses or invalidates the relevant cache, so manual
+  actions always see fresh data.
+
+Measured on Windows 11 x64 (release build, ~395 raw app entries, 30 startup entries):
+
+| Operation | Time |
+| --- | --- |
+| App list, warm cache | ~50 ms |
+| App list, cold scan | ~2.2 s |
+| Startup list, warm cache | ~50 ms |
+| Startup list, cold scan | ~1.6 s |
+| Leftover scan after uninstall | ~1.8 s |
+
+Run `cargo run --release --example inventory-bench` in `src-tauri` to reproduce the numbers.
+
 ## Requirements
 
 - **Windows 10 or 11, x64.** WebView2 is required and is present by default on Windows 11 and current
@@ -188,6 +212,7 @@ An app can be selected by id, exact name or a name fragment.
 | `%LOCALAPPDATA%\Silgi\logs\` | temporary uninstaller logs |
 | `%LOCALAPPDATA%\Silgi\disabled-startup.json` | startup entries disabled by Silgi |
 | `%LOCALAPPDATA%\Silgi\rules-cache.json` | cached leftover rules |
+| `%LOCALAPPDATA%\Silgi\cache-*.json` | short-lived scan caches (inventory, startup, updates, ...) |
 
 Deleting this folder resets Silgi to a clean first-run state. In portable mode the same layout lives
 under `<exe folder>\data\`.

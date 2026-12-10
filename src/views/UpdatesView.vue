@@ -17,11 +17,11 @@ const busy = ref<string | null>(null);
 
 onMounted(load);
 
-async function load() {
+async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    updates.value = await api.listUpdates();
+    updates.value = await api.listUpdates(force);
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -47,6 +47,7 @@ async function remove(update: UpdateEntry) {
   try {
     const log = await api.uninstallUpdate(update.kb);
     emit("notify", `${t("updates.removed")} ${log.trim().slice(0, 160)}`);
+    await load(true);
   } catch (cause) {
     emit("notify", friendlyError(cause), true);
   } finally {
@@ -64,7 +65,7 @@ async function remove(update: UpdateEntry) {
       </div>
       <div class="grow" />
       <span class="badge outline">{{ updates.length }}</span>
-      <button class="btn" :disabled="loading" @click="load">
+      <button class="btn" :disabled="loading" @click="load(true)">
         <Icon name="refresh" /> {{ t("common.refresh") }}
       </button>
     </div>

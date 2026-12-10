@@ -17,11 +17,11 @@ const log = ref<{ title: string; text: string } | null>(null);
 
 onMounted(load);
 
-async function load() {
+async function load(force = false) {
   loading.value = true;
   error.value = "";
   try {
-    packages.value = await api.listPackages();
+    packages.value = await api.listPackages(force);
   } catch (cause) {
     error.value = friendlyError(cause);
   } finally {
@@ -53,7 +53,7 @@ async function uninstall(item: PackageEntry) {
     const output = await api.uninstallPackage(item.manager, item.name);
     log.value = { title: item.name, text: output.trim() || t("common.saved") };
     emit("notify", `${item.name}: ${t("packages.uninstall")} ✓`);
-    await load();
+    await load(true);
   } catch (cause) {
     emit("notify", friendlyError(cause), true);
   } finally {
@@ -84,7 +84,7 @@ async function uninstall(item: PackageEntry) {
         </button>
       </div>
       <div class="grow" />
-      <button class="btn" :disabled="loading" @click="load">
+      <button class="btn" :disabled="loading" @click="load(true)">
         <Icon name="refresh" /> {{ t("common.refresh") }}
       </button>
     </div>

@@ -130,11 +130,11 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
-async function refreshApps() {
+async function refreshApps(force = false) {
   appsLoading.value = true;
   appsError.value = "";
   try {
-    apps.value = await api.listApps();
+    apps.value = await api.listApps(force);
   } catch (cause) {
     appsError.value = friendlyError(cause);
   } finally {
@@ -160,7 +160,7 @@ async function saveSettings(next: Settings) {
   setLocale(next.language === "en" ? "en" : "tr");
   try {
     await api.saveSettings(next);
-    if (reloadNeeded) await refreshApps();
+    if (reloadNeeded) await refreshApps(true);
   } catch (cause) {
     notify(`${t("settings.saveError")}: ${friendlyError(cause)}`, true);
   }
@@ -184,7 +184,7 @@ function notify(text: string, error = false) {
 }
 
 async function onUninstallDone() {
-  await Promise.all([refreshApps(), refreshQuarantineCount()]);
+  await Promise.all([refreshApps(true), refreshQuarantineCount()]);
 }
 
 function openLeftovers(appId: string) {
@@ -268,7 +268,7 @@ const showSearch = computed(() => view.value === "apps");
               :error="appsError"
               :elevated="elevated"
               :settings="settings"
-              @refresh="refreshApps"
+              @refresh="refreshApps(true)"
               @elevate="elevate"
               @notify="notify"
               @open-leftovers="openLeftovers"

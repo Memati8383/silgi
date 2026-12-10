@@ -93,7 +93,6 @@ function open(app: AppEntry) {
 }
 
 function onDone(result: UninstallResult) {
-  emit("refresh");
   emit("uninstalled");
   emit("notify", uninstallStatusMessage(result.status), result.status === "failed");
 }

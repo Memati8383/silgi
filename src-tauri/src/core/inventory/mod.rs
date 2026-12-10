@@ -6,24 +6,64 @@ pub mod registry;
 pub mod steam;
 pub mod store;
 
+use crate::core::cache;
 use crate::core::models::{AppEntry, Settings};
 use crate::core::safety;
 
-pub fn list_apps(settings: &Settings) -> Vec<AppEntry> {
+/// How long a freshly scanned inventory stays usable before the slow sources
+/// are queried again. Manual refresh bypasses this entirely.
+const INVENTORY_TTL_SECS: u64 = 600;
+
+/// Scan every enabled source without attaching icons. This is the expensive
+/// part and the unit that gets cached.
+fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
     let mut apps = registry::read_registry_apps();
 
-    if settings.include_store {
-        apps.extend(store::read_store_apps());
-    }
-    apps.extend(steam::read_steam_apps());
-    apps.extend(packages::read_scoop_apps());
-    apps.extend(packages::read_chocolatey_apps());
+    // Portable scanning only needs the registry locations to avoid walking
+    // folders that are already known applications. Everything else is
+    // independent, so run the slow sources concurrently.
+    let known: Vec<String> = apps
+        .iter()
+        .filter_map(|app| app.install_location.clone())
+        .collect();
+    let include_store = settings.include_store;
+    let include_portable = settings.include_portable;
 
-    if settings.include_portable {
-        let known: Vec<String> = apps
-            .iter()
-            .filter_map(|app| app.install_location.clone())
-            .collect();
+    let (store_apps, steam_apps, scoop_apps, choco_apps, portable_apps) =
+        std::thread::scope(|scope| {
+            let store = scope.spawn(|| {
+                if include_store {
+                    store::read_store_apps()
+                } else {
+                    Vec::new()
+                }
+            });
+            let steam = scope.spawn(steam::read_steam_apps);
+            let scoop = scope.spawn(packages::read_scoop_apps);
+            let choco = scope.spawn(packages::read_chocolatey_apps);
+            let portable = scope.spawn(|| {
+                if include_portable {
+                    portable::read_portable_apps(&known)
+                } else {
+                    Vec::new()
+                }
+            });
+
+            (
+                store.join().unwrap_or_default(),
+                steam.join().unwrap_or_default(),
+                scoop.join().unwrap_or_default(),
+                choco.join().unwrap_or_default(),
+                portable.join().unwrap_or_default(),
+            )
+        });
+
+    apps.extend(store_apps);
+    apps.extend(steam_apps);
+    apps.extend(scoop_apps);
+    apps.extend(choco_apps);
+
+    if include_portable {
         let installed_names: std::collections::HashSet<String> = apps
             .iter()
             .map(|app| app.name.trim().to_ascii_lowercase())
@@ -37,7 +77,7 @@ pub fn list_apps(settings: &Settings) -> Vec<AppEntry> {
                     .map(|name| name.to_string_lossy().to_ascii_lowercase())
             })
             .collect();
-        let portable = portable::read_portable_apps(&known)
+        let portable = portable_apps
             .into_iter()
             .filter(|app| {
                 let name = app.name.trim().to_ascii_lowercase();
@@ -75,6 +115,13 @@ pub fn list_apps(settings: &Settings) -> Vec<AppEntry> {
         }
     }
 
+    apps
+}
+
+/// Attach icons and apply the final display order. Icons are deliberately not
+/// cached: the data URLs are large and extracting them is cheap compared to a
+/// full inventory scan.
+fn finalize(mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
     crate::core::icons::attach_icons(&mut apps);
     apps.sort_by(|a, b| {
         a.name
@@ -83,4 +130,21 @@ pub fn list_apps(settings: &Settings) -> Vec<AppEntry> {
             .then_with(|| a.publisher.cmp(&b.publisher))
     });
     apps
+}
+
+pub fn list_apps(settings: &Settings) -> Vec<AppEntry> {
+    finalize(scan_apps(settings))
+}
+
+pub fn list_apps_cached(settings: &Settings, force: bool) -> Vec<AppEntry> {
+    let key = format!(
+        "inventory-{}-{}",
+        settings.include_store as u8, settings.include_portable as u8
+    );
+    let apps = cache::cached(&key, INVENTORY_TTL_SECS, force, || scan_apps(settings));
+    finalize(apps)
+}
+
+pub fn invalidate_cache() {
+    cache::invalidate_prefix("inventory");
 }

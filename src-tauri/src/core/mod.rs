@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod commands;
 pub mod icons;
 pub mod inventory;

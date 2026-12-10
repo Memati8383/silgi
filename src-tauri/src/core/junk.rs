@@ -645,18 +645,47 @@ fn scan_appcompat(scanner: &mut Scanner) {
 }
 
 pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
-    let mut scanner = Scanner::new(app, all_apps);
-    scan_install_location(&mut scanner);
-    scan_shortcuts(&mut scanner);
-    scan_registry(&mut scanner);
-    scan_startup(&mut scanner);
-    scan_services(&mut scanner);
-    scan_tasks(&mut scanner);
-    scan_prefetch(&mut scanner);
-    scan_data_folders(&mut scanner);
-    scan_appcompat(&mut scanner);
+    // Service and scheduled-task enumeration each start a PowerShell process
+    // and take seconds. They are independent, so they run alongside the local
+    // filesystem and registry checks instead of blocking them.
+    let (fast_items, service_items, task_items) = std::thread::scope(|scope| {
+        let services = scope.spawn(|| {
+            let mut scanner = Scanner::new(app, all_apps);
+            scan_services(&mut scanner);
+            scanner.items
+        });
+        let tasks = scope.spawn(|| {
+            let mut scanner = Scanner::new(app, all_apps);
+            scan_tasks(&mut scanner);
+            scanner.items
+        });
 
-    scanner.items.sort_by(|a, b| {
+        let mut scanner = Scanner::new(app, all_apps);
+        scan_install_location(&mut scanner);
+        scan_shortcuts(&mut scanner);
+        scan_registry(&mut scanner);
+        scan_startup(&mut scanner);
+        scan_prefetch(&mut scanner);
+        scan_data_folders(&mut scanner);
+        scan_appcompat(&mut scanner);
+
+        (
+            scanner.items,
+            services.join().unwrap_or_default(),
+            tasks.join().unwrap_or_default(),
+        )
+    });
+
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for item in fast_items.into_iter().chain(service_items).chain(task_items) {
+        let key = format!("{:?}:{}", item.kind, item.path.to_ascii_lowercase());
+        if seen.insert(key) {
+            items.push(item);
+        }
+    }
+
+    items.sort_by(|a, b| {
         let rank = |value: Confidence| match value {
             Confidence::High => 0,
             Confidence::Medium => 1,
@@ -666,5 +695,5 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
             .cmp(&rank(b.confidence))
             .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
     });
-    scanner.items
+    items
 }
