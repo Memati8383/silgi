@@ -140,6 +140,7 @@ fn tab_header(tab: i32) -> (&'static str, &'static str) {
         9 => ("Karantina", "Kaldırılan dosyaların yedekleri; gerekirse geri yükleyin."),
         10 => ("Geçmiş", "Tamamlanan kaldırma ve temizlik işlemleri."),
         11 => ("Ayarlar", "Silgi uygulama tercihleri ve güvenlik ayarları."),
+        12 => ("Hakkında", "Uygulama bilgileri, sürüm ve teknik detaylar."),
         _ => ("Silgi", ""),
     }
 }
@@ -389,38 +390,21 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
         }
         11 => {
             let cfg = settings::load();
-            Ok(TabLoad::Rows(vec![
-                UiRow {
-                    id: SharedString::from("quarantine_days"),
-                    title: SharedString::from("Karantina saklama süresi"),
-                    subtitle: SharedString::from(format!("{} gün", cfg.quarantine_days)),
-                    badge: SharedString::from("Güvenlik"),
-                    size_text: SharedString::default(),
-                    date_text: SharedString::default(),
-                    is_protected: false,
-                    enabled: true,
-                    has_toggle: false,
-                    has_folder: false,
-                    folder_path: SharedString::default(),
-                    has_remove: false,
-                    remove_label: SharedString::default(),
-                },
-                UiRow {
-                    id: SharedString::from("restore_point"),
-                    title: SharedString::from("Kaldırma öncesi sistem geri yükleme noktası"),
-                    subtitle: SharedString::from(if cfg.create_restore_point { "Etkin" } else { "Kapalı" }),
-                    badge: SharedString::from("Sistem"),
-                    size_text: SharedString::default(),
-                    date_text: SharedString::default(),
-                    is_protected: false,
-                    enabled: cfg.create_restore_point,
-                    has_toggle: false,
-                    has_folder: false,
-                    folder_path: SharedString::default(),
-                    has_remove: false,
-                    remove_label: SharedString::default(),
-                },
-            ]))
+            Ok(TabLoad::Rows(vec![UiRow {
+                id: SharedString::from(cfg.language),
+                title: SharedString::from(cfg.quarantine_days.to_string()),
+                subtitle: SharedString::default(),
+                badge: SharedString::default(),
+                size_text: SharedString::default(),
+                date_text: SharedString::default(),
+                is_protected: cfg.create_restore_point,
+                enabled: cfg.scan_leftovers,
+                has_toggle: false,
+                has_folder: false,
+                folder_path: SharedString::default(),
+                has_remove: false,
+                remove_label: SharedString::default(),
+            }]))
         }
         _ => Ok(TabLoad::Rows(Vec::new())),
     }
@@ -528,10 +512,22 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                         ui.set_status_text(SharedString::from(format!("{total} uygulama listelendi.")));
                     }
                     Ok(TabLoad::Rows(rows)) => {
-                        let count = rows.len();
-                        st.all_rows = rows;
-                        ui.set_rows(filter_rows(&st.all_rows, &st.query));
-                        ui.set_status_text(SharedString::from(format!("{count} öğe listelendi.")));
+                        if tab == 12 {
+                            ui.set_status_text(SharedString::from("Silgi v0.1.0"));
+                        } else if tab == 11
+                            && let Some(r) = rows.first()
+                        {
+                            ui.set_cfg_quarantine_days(r.title.parse().unwrap_or(30));
+                            ui.set_cfg_restore_point(r.is_protected);
+                            ui.set_cfg_quarantine_leftovers(r.enabled);
+                            ui.set_cfg_language(r.id.clone());
+                            ui.set_status_text(SharedString::from("Ayarlar yüklendi."));
+                        } else {
+                            let count = rows.len();
+                            st.all_rows = rows;
+                            ui.set_rows(filter_rows(&st.all_rows, &st.query));
+                            ui.set_status_text(SharedString::from(format!("{count} öğe listelendi.")));
+                        }
                     }
                     Err(err) => {
                         ui.set_status_text(SharedString::from(format!("Hata: {err}")));
@@ -607,6 +603,47 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_relaunch_elevated(move || {
         let _ = commands::relaunch_elevated();
     });
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_save_settings(move |days, restore_point, quarantine_leftovers, lang| {
+            let mut cfg = settings::load();
+            cfg.quarantine_days = days.max(1) as u32;
+            cfg.create_restore_point = restore_point;
+            cfg.scan_leftovers = quarantine_leftovers;
+            cfg.language = lang.to_string();
+            let res = settings::save(&cfg);
+            if let Some(ui) = ui_weak.upgrade() {
+                match res {
+                    Ok(()) => ui.set_status_text(SharedString::from("Ayarlar kaydedildi.")),
+                    Err(e) => ui.set_status_text(SharedString::from(format!("Hata: {e}"))),
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_cache_clicked(move || {
+            inventory::invalidate_cache();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_status_text(SharedString::from("Önbellek temizlendi."));
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_history_clicked(move || {
+            let res = settings::clear_history();
+            if let Some(ui) = ui_weak.upgrade() {
+                match res {
+                    Ok(()) => ui.set_status_text(SharedString::from("Geçmiş temizlendi.")),
+                    Err(e) => ui.set_status_text(SharedString::from(format!("Hata: {e}"))),
+                }
+            }
+        });
+    }
 
     {
         let ui_weak = ui.as_weak();

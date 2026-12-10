@@ -18,6 +18,7 @@ export struct UiRow {
 
 component NavItem inherits Rectangle {
     in property <string> label;
+    in property <image> icon;
     in property <string> count-badge: "";
     in property <bool> active: false;
     callback clicked();
@@ -33,9 +34,16 @@ component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 10px;
         padding-right: 10px;
-        spacing: 8px;
+        spacing: 9px;
+        Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            colorize: root.active ? #60A5FA : #94A3B8;
+            y: (parent.height - self.height) / 2;
+        }
         Text {
             text: root.label;
             color: root.active ? #F8FAFC : #94A3B8;
@@ -68,6 +76,7 @@ component NavItem inherits Rectangle {
 component StatCard inherits Rectangle {
     in property <string> label;
     in property <string> value;
+    in property <bool> loading: false;
 
     height: 76px;
     border-radius: 10px;
@@ -84,11 +93,17 @@ component StatCard inherits Rectangle {
             color: #94A3B8;
             font-size: 11.5px;
         }
-        Text {
+        if !root.loading: Text {
             text: root.value;
             color: #F8FAFC;
             font-size: 20px;
             font-weight: 700;
+        }
+        if root.loading: Rectangle {
+            height: 20px;
+            width: 72px;
+            border-radius: 6px;
+            background: #232836;
         }
     }
 }
@@ -133,6 +148,12 @@ export component AppWindow inherits Window {
     in-out property <float> ratio-game: 0.0;
     in-out property <float> ratio-portable: 0.0;
 
+    // Settings properties
+    in-out property <int> cfg-quarantine-days: 30;
+    in-out property <bool> cfg-restore-point: true;
+    in-out property <bool> cfg-quarantine-leftovers: true;
+    in-out property <string> cfg-language: "tr";
+
     callback tab-changed(int);
     callback filter-changed(int);
     callback search-changed(string);
@@ -141,6 +162,9 @@ export component AppWindow inherits Window {
     callback remove-row(string);
     callback open-folder(string);
     callback relaunch-elevated();
+    callback save-settings(int, bool, bool, string);
+    callback clear-history-clicked();
+    callback clear-cache-clicked();
 
     HorizontalLayout {
         // Sidebar
@@ -163,19 +187,10 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     padding-bottom: 14px;
-                    Rectangle {
+                    Image {
+                        source: @image-url("../../assets/silgi-icon.svg");
                         width: 34px;
                         height: 34px;
-                        border-radius: 9px;
-                        background: @linear-gradient(135deg, #3B82F6 0%, #6366F1 100%);
-                        Text {
-                            text: "S";
-                            color: #FFFFFF;
-                            font-size: 16px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
                     }
                     VerticalLayout {
                         alignment: center;
@@ -194,27 +209,28 @@ export component AppWindow inherits Window {
                 }
 
                 Text { text: "KİTAPLIK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Anasayfa"; active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
-                NavItem { label: "Uygulamalar"; count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
-                NavItem { label: "Kalıntılar"; active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
-                NavItem { label: "İzleyici"; active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
-                NavItem { label: "Başlangıç"; active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
+                NavItem { label: "Anasayfa"; icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
+                NavItem { label: "Uygulamalar"; icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
+                NavItem { label: "Kalıntılar"; icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
+                NavItem { label: "İzleyici"; icon: @image-url("icons/monitor.svg"); active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
+                NavItem { label: "Başlangıç"; icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
 
                 Rectangle { height: 8px; }
                 Text { text: "SİSTEM"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Windows özellikleri"; active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
-                NavItem { label: "Güncellemeler"; active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
-                NavItem { label: "Tarayıcı uzantıları"; active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
-                NavItem { label: "Paket yöneticileri"; active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
+                NavItem { label: "Windows özellikleri"; icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
+                NavItem { label: "Güncellemeler"; icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
+                NavItem { label: "Tarayıcı uzantıları"; icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
+                NavItem { label: "Paket yöneticileri"; icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
 
                 Rectangle { height: 8px; }
                 Text { text: "GÜVENLİK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
-                NavItem { label: "Karantina"; active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
-                NavItem { label: "Geçmiş"; active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
+                NavItem { label: "Karantina"; icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
+                NavItem { label: "Geçmiş"; icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
 
                 Rectangle { vertical-stretch: 1; }
 
-                NavItem { label: "Ayarlar"; active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
+                NavItem { label: "Ayarlar"; icon: @image-url("icons/settings.svg"); active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
+                NavItem { label: "Hakkında"; icon: @image-url("icons/about.svg"); active: root.active-tab == 12; clicked => { root.active-tab = 12; root.tab-changed(12); } }
 
                 Rectangle {
                     height: 34px;
@@ -301,10 +317,10 @@ export component AppWindow inherits Window {
             // 4 Stat Cards on Anasayfa & Uygulamalar tabs
             if root.active-tab == 0 || root.active-tab == 1: HorizontalLayout {
                 spacing: 12px;
-                StatCard { horizontal-stretch: 1; label: "Kurulu uygulama"; value: root.stat-total-apps; }
-                StatCard { horizontal-stretch: 1; label: "Toplam boyut"; value: root.stat-total-size; }
-                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Başlangıç (Etkin / Toplam)" : "Store uygulaması"; value: root.active-tab == 0 ? root.stat-startup : root.stat-store-apps; }
-                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Tarayıcı uzantısı" : "Taşınabilir"; value: root.active-tab == 0 ? root.stat-extensions : root.stat-portable-apps; }
+                StatCard { horizontal-stretch: 1; label: "Kurulu uygulama"; value: root.stat-total-apps; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: "Toplam boyut"; value: root.stat-total-size; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Başlangıç (Etkin / Toplam)" : "Store uygulaması"; value: root.active-tab == 0 ? root.stat-startup : root.stat-store-apps; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Tarayıcı uzantısı" : "Taşınabilir"; value: root.active-tab == 0 ? root.stat-extensions : root.stat-portable-apps; loading: root.is-loading; }
             }
 
             // Dashboard 2-column summary on Anasayfa
@@ -453,11 +469,216 @@ export component AppWindow inherits Window {
                 font-weight: 600;
             }
 
-            // List
-            Rectangle {
+            // Dedicated Settings View (tab 11)
+            if root.active-tab == 11: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: "Güvenlik ve Karantina"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Karantina saklama süresi"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Eski karantina oturumlarının otomatik silineceği gün sayısı."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Button {
+                                text: "-";
+                                width: 32px;
+                                clicked => {
+                                    if (root.cfg-quarantine-days > 1) {
+                                        root.cfg-quarantine-days -= 1;
+                                        root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.cfg-quarantine-days + " gün";
+                                color: #F8FAFC;
+                                font-size: 13px;
+                                width: 56px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            Button {
+                                text: "+";
+                                width: 32px;
+                                clicked => {
+                                    root.cfg-quarantine-days += 1;
+                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Sistem geri yükleme noktası"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Kaldırma işlemi öncesinde otomatik geri yükleme noktası oluşturur."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-restore-point;
+                                toggled => {
+                                    root.cfg-restore-point = self.checked;
+                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Kalıntıları karantinaya al"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Doğrudan silmek yerine geri yüklenebilir yedek oluşturur."; color: #94A3B8; font-size: 11.5px; }
+                            }
+                            Switch {
+                                checked: root.cfg-quarantine-leftovers;
+                                toggled => {
+                                    root.cfg-quarantine-leftovers = self.checked;
+                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: "Bakım ve Veri"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Button { text: "Önbelleği Temizle"; clicked => { root.clear-cache-clicked(); } }
+                            Button { text: "Geçmişi Temizle"; clicked => { root.clear-history-clicked(); } }
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            // Dedicated About View (tab 12)
+            if root.active-tab == 12: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Image {
+                                source: @image-url("../../assets/silgi-icon.svg");
+                                width: 48px;
+                                height: 48px;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "Silgi v0.1.0"; color: #F8FAFC; font-size: 18px; font-weight: 700; }
+                                Text { text: "Windows uygulama temizleyici • Saf Masaüstü (Slint)"; color: #94A3B8; font-size: 12.5px; }
+                            }
+                        }
+                        Text {
+                            text: "Silgi; kurulu programları, kalıntıları, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek yerden yönetmek için geliştirilmiştir.";
+                            color: #CBD5E1;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: #161922;
+                    border-width: 1px;
+                    border-color: #252A38;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        Text { text: "Teknik Bilgiler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        HorizontalLayout { Text { text: "Arayüz"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Slint (Native Rust)"; color: #F8FAFC; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: "Desteklenen Kaynaklar"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Registry, Store, Steam, Winget, Scoop, Chocolatey"; color: #F8FAFC; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: "Lisans"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "MIT"; color: #F8FAFC; font-size: 12.5px; } }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            // List (all tabs except Settings & About)
+            if root.active-tab != 11 && root.active-tab != 12: Rectangle {
                 vertical-stretch: 1;
 
-                if root.rows.length == 0: Rectangle {
+                if root.rows.length == 0 && root.is-loading: VerticalLayout {
+                    spacing: 6px;
+                    for _ in [0, 1, 2, 3, 4, 5]: Rectangle {
+                        height: 60px;
+                        border-radius: 10px;
+                        background: #161922;
+                        border-width: 1px;
+                        border-color: #252A38;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 6px;
+                                Rectangle {
+                                    height: 12px;
+                                    width: 220px;
+                                    border-radius: 6px;
+                                    background: #232836;
+                                }
+                                Rectangle {
+                                    height: 9px;
+                                    width: 340px;
+                                    border-radius: 4px;
+                                    background: #1D2230;
+                                }
+                            }
+                            Rectangle {
+                                height: 22px;
+                                width: 96px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 6px;
+                                background: #1E2433;
+                            }
+                            Rectangle {
+                                height: 28px;
+                                width: 72px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 6px;
+                                background: #232836;
+                            }
+                        }
+                    }
+                }
+
+                if root.rows.length == 0 && !root.is-loading: Rectangle {
                     background: #151821;
                     border-radius: 12px;
                     border-width: 1px;
@@ -465,7 +686,7 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Text {
-                            text: root.is-loading ? "Yükleniyor..." : (root.active-tab == 0 ? "Henüz kaldırma geçmişi yok." : "Kayıt bulunamadı.");
+                            text: root.active-tab == 0 ? "Henüz kaldırma geçmişi yok." : "Kayıt bulunamadı.";
                             color: #94A3B8;
                             font-size: 14px;
                             horizontal-alignment: center;
