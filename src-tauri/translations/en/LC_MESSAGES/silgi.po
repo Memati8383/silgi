@@ -1,0 +1,470 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Silgi\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Silgi — Windows uygulama temizleyici"
+msgstr "Silgi — Windows app cleaner"
+
+msgid "Hazır"
+msgstr "Ready"
+
+msgid "Anasayfa"
+msgstr "Home"
+
+msgid "Sistem özeti, uygulama dağılımı ve hızlı işlemler."
+msgstr "System summary, app distribution and quick actions."
+
+msgid "Tüm işlem geçmişi kalıcı olarak silinecek. Bu işlem geri alınamaz."
+msgstr "The entire operation history will be deleted permanently. This cannot be undone."
+
+msgid "{} için {} işlemi uygulanacak."
+msgstr "{} will be applied to {}."
+
+msgid "Silgi"
+msgstr "Silgi"
+
+msgid "Windows uygulama temizleyici"
+msgstr "Windows app cleaner"
+
+msgid "KİTAPLIK"
+msgstr "LIBRARY"
+
+msgid "Uygulamalar"
+msgstr "Apps"
+
+msgid "Kalıntılar"
+msgstr "Leftovers"
+
+msgid "İzleyici"
+msgstr "Monitor"
+
+msgid "Başlangıç"
+msgstr "Startup"
+
+msgid "SİSTEM"
+msgstr "SYSTEM"
+
+msgid "Windows özellikleri"
+msgstr "Windows features"
+
+msgid "Güncellemeler"
+msgstr "Updates"
+
+msgid "Tarayıcı uzantıları"
+msgstr "Browser extensions"
+
+msgid "Paket yöneticileri"
+msgstr "Package managers"
+
+msgid "GÜVENLİK"
+msgstr "SECURITY"
+
+msgid "Karantina"
+msgstr "Quarantine"
+
+msgid "Geçmiş"
+msgstr "History"
+
+msgid "Ayarlar"
+msgstr "Settings"
+
+msgid "Hakkında"
+msgstr "About"
+
+msgid "Yönetici izni var"
+msgstr "Administrator"
+
+msgid "Yönetici izni yok"
+msgstr "Standard user"
+
+msgid "Kenar çubuğunu genişlet"
+msgstr "Expand sidebar"
+
+msgid "Kenar çubuğunu daralt"
+msgstr "Collapse sidebar"
+
+msgid "Yükleniyor..."
+msgstr "Loading..."
+
+msgid "Yenile"
+msgstr "Refresh"
+
+msgid "Güncelle"
+msgstr "Update"
+
+msgid "Kurulu uygulama"
+msgstr "Installed apps"
+
+msgid "Toplam boyut"
+msgstr "Total size"
+
+msgid "Başlangıç (Etkin / Toplam)"
+msgstr "Startup (enabled / total)"
+
+msgid "Store uygulaması"
+msgstr "Store app"
+
+msgid "Tarayıcı uzantısı"
+msgstr "Browser extension"
+
+msgid "Taşınabilir"
+msgstr "Portable"
+
+msgid "Uygulama Dağılımı"
+msgstr "App distribution"
+
+msgid "Masaüstü"
+msgstr "Desktop"
+
+msgid "Microsoft Store"
+msgstr "Microsoft Store"
+
+msgid "Paket Yöneticileri"
+msgstr "Package managers"
+
+msgid "Oyunlar (Steam)"
+msgstr "Games (Steam)"
+
+msgid "En Büyük Uygulamalar"
+msgstr "Largest apps"
+
+msgid "Boyut bilgisi yok."
+msgstr "Size unknown."
+
+msgid "Sistem & Hızlı İşlemler"
+msgstr "System & quick actions"
+
+msgid "Karantina oturumları"
+msgstr "Quarantine sessions"
+
+msgid "Geçmiş kayıtları"
+msgstr "History records"
+
+msgid "Ara..."
+msgstr "Search..."
+
+msgid "Tümü"
+msgstr "All"
+
+msgid "Store"
+msgstr "Store"
+
+msgid "Oyunlar"
+msgstr "Games"
+
+msgid "Paketler"
+msgstr "Packages"
+
+msgid " seçili"
+msgstr " selected"
+
+msgid "Tümünü seç"
+msgstr "Select all"
+
+msgid "Seçimi temizle"
+msgstr "Clear selection"
+
+msgid "Seçilenleri kaldır"
+msgstr "Uninstall selected"
+
+msgid "Seçilenleri Kaldır"
+msgstr "Uninstall selected"
+
+msgid "{} uygulama kaldırılacak. Devam edilsin mi?"
+msgstr "{} app(s) will be uninstalled. Continue?"
+
+msgid "Canlı izleme açık"
+msgstr "Live monitoring on"
+
+msgid "Canlı izleme kapalı"
+msgstr "Live monitoring off"
+
+msgid " değişiklik"
+msgstr " changes"
+
+msgid "Canlı izlemeyi temizle"
+msgstr "Clear live monitor"
+
+msgid "Windows özellikleri, hizmetler ve HKLM kayıtları için yönetici izni gerekir."
+msgstr "Administrator rights are required for Windows features, services and HKLM registry entries."
+
+msgid "Yönetici olarak yeniden başlat"
+msgstr "Restart as administrator"
+
+msgid "Son İşlemler"
+msgstr "Recent operations"
+
+msgid "Güvenlik ve Karantina"
+msgstr "Security and quarantine"
+
+msgid "Karantina saklama süresi"
+msgstr "Quarantine retention"
+
+msgid "Eski karantina oturumlarının otomatik silineceği gün sayısı."
+msgstr "Number of days after which old quarantine sessions are deleted automatically."
+
+msgid " gün"
+msgstr " days"
+
+msgid "Sistem geri yükleme noktası"
+msgstr "System restore point"
+
+msgid "Kaldırma işlemi öncesinde otomatik geri yükleme noktası oluşturur."
+msgstr "Creates a restore point automatically before uninstalling."
+
+msgid "Kalıntıları karantinaya al"
+msgstr "Quarantine leftovers"
+
+msgid "Doğrudan silmek yerine geri yüklenebilir yedek oluşturur."
+msgstr "Creates a restorable backup instead of deleting directly."
+
+msgid "Kaldırma ve Tarama"
+msgstr "Uninstall and scanning"
+
+msgid "Kaldırma sonrası otomatik kalıntı tara"
+msgstr "Scan for leftovers after uninstall"
+
+msgid "Program kaldırıldıktan hemen sonra artık dosya ve kayıtları tarar."
+msgstr "Scans for leftover files and registry entries right after a program is removed."
+
+msgid "Derin kayıt defteri taraması"
+msgstr "Deep registry scan"
+
+msgid "HKLM ve HKCU altında daha kapsamlı kalıntı araması yapar."
+msgstr "Performs a more thorough leftover search under HKLM and HKCU."
+
+msgid "Silme öncesi onay iste"
+msgstr "Ask before deleting"
+
+msgid "Kalıcı silme ve kaldırma işlemlerinden önce onay penceresi gösterir."
+msgstr "Shows a confirmation dialog before permanent deletions and uninstalls."
+
+msgid "Çalışan uygulamaları otomatik kapat"
+msgstr "Close running apps automatically"
+
+msgid "Kaldırma sırasında açık olan hedef uygulama işlemlerini sonlandırır."
+msgstr "Terminates running target-app processes during uninstall."
+
+msgid "Görünüm ve Davranış"
+msgstr "Appearance and behavior"
+
+msgid "Sistem uygulamalarını göster"
+msgstr "Show system apps"
+
+msgid "Windows bileşenlerini ve sistem paketlerini listede görünür kılar."
+msgstr "Makes Windows components and system packages visible in the list."
+
+msgid "Sıkışık liste görünümü"
+msgstr "Compact list view"
+
+msgid "Satır yüksekliğini azaltarak tek ekranda daha fazla öğe gösterir."
+msgstr "Reduces row height so more items fit on one screen."
+
+msgid "Otomatik yenile"
+msgstr "Auto refresh"
+
+msgid "Anasayfa ve Uygulamalar 90 saniyede bir yenilenir."
+msgstr "Home and Apps refresh every 90 seconds."
+
+msgid "Gerçek zamanlı kurulum izleme"
+msgstr "Real-time install monitoring"
+
+msgid "Silgi açıkken yeni kurulan ve kaldırılan uygulamaları canlı olarak izler."
+msgstr "Watches newly installed and removed apps live while Silgi is open."
+
+msgid "Dil ve Tema"
+msgstr "Language and theme"
+
+msgid "Dil"
+msgstr "Language"
+
+msgid "Arayüz dili anında değişir."
+msgstr "The interface language changes instantly."
+
+msgid "Türkçe"
+msgstr "Türkçe"
+
+msgid "English"
+msgstr "English"
+
+msgid "Tema"
+msgstr "Theme"
+
+msgid "Sistem temasını izleyin veya açık/koyu modu seçin."
+msgstr "Follow the system theme or choose light/dark."
+
+msgid "Sistem"
+msgstr "System"
+
+msgid "Açık"
+msgstr "Light"
+
+msgid "Koyu"
+msgstr "Dark"
+
+msgid "Otomatik güncelleme denetimi"
+msgstr "Automatic update checks"
+
+msgid "Açılışta yeni sürüm olup olmadığını denetler; indirme sizin onayınızla başlar."
+msgstr "Checks for a new version at startup; downloading still needs your approval."
+
+msgid "Güncelleme indiriliyor..."
+msgstr "Downloading update..."
+
+msgid "Güncellemeleri denetle"
+msgstr "Check for updates"
+
+msgid "Şimdi güncelle"
+msgstr "Update now"
+
+msgid "Yeni sürüm: v"
+msgstr "New version: v"
+
+msgid "Yönetici Yetkisi"
+msgstr "Administrator rights"
+
+msgid "Yönetici olarak çalışıyor"
+msgstr "Running as administrator"
+
+msgid "Standart kullanıcı yetkisi"
+msgstr "Standard user rights"
+
+msgid "Tüm sistem programları, hizmetler ve kayıt defteri anahtarları tam yetkiyle yönetilebilir."
+msgstr "All system programs, services and registry keys can be managed with full rights."
+
+msgid "Bazı sistem programlarını kaldırmak için yönetici yetkisi gerekebilir."
+msgstr "Administrator rights may be required to uninstall some system programs."
+
+msgid "Yönetici Olarak Başlat"
+msgstr "Start as administrator"
+
+msgid "Bakım ve Veri"
+msgstr "Maintenance and data"
+
+msgid "Önbellek ve geçmiş"
+msgstr "Cache and history"
+
+msgid "Tarama önbelleğini veya işlem geçmişini temizleyin."
+msgstr "Clear the scan cache or operation history."
+
+msgid "Önbelleği Temizle"
+msgstr "Clear cache"
+
+msgid "Geçmişi Temizle"
+msgstr "Clear history"
+
+msgid "Tüm işlem geçmişi kalıcı olarak silinecek."
+msgstr "The entire operation history will be deleted permanently."
+
+msgid "Varsayılan ayarlar"
+msgstr "Default settings"
+
+msgid "Tüm ayarları önerilen başlangıç değerlerine döndürür."
+msgstr "Restores all settings to their recommended defaults."
+
+msgid "Varsayılanlara Sıfırla"
+msgstr "Reset to defaults"
+
+msgid "Windows uygulama temizleyici • Saf Masaüstü (Slint)"
+msgstr "Windows app cleaner • Pure desktop (Slint)"
+
+msgid "Silgi; kurulu programları, artık dosya ve kayıt defteri kalıntılarını, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek merkezden güvenle yönetmek için geliştirilmiştir."
+msgstr "Silgi was built to safely manage installed programs, leftover files and registry entries, startup items, browser extensions and package managers from one place."
+
+msgid "Öne Çıkan Özellikler"
+msgstr "Highlights"
+
+msgid "• Akıllı Kaldırma ve Kalıntı Taraması"
+msgstr "• Smart uninstall and leftover scan"
+
+msgid "• Başlangıç Öğeleri ve Tarayıcı Uzantıları"
+msgstr "• Startup items and browser extensions"
+
+msgid "• Winget, Scoop ve Chocolatey Desteği"
+msgstr "• Winget, Scoop and Chocolatey support"
+
+msgid "• Güvenli Karantina ve Geri Yükleme"
+msgstr "• Safe quarantine and restore"
+
+msgid "• Gerçek Zamanlı Kurulum İzleyici"
+msgstr "• Real-time install monitor"
+
+msgid "• %100 Yerel Çalışma (Telemetri Yok)"
+msgstr "• 100% local (no telemetry)"
+
+msgid "• Toplu Kaldırma ve Otomatik Güncelleme"
+msgstr "• Batch uninstall and automatic updates"
+
+msgid "• Türkçe / İngilizce Arayüz ve Açık/Koyu Tema"
+msgstr "• Turkish / English UI and light/dark theme"
+
+msgid "Teknik Bilgiler"
+msgstr "Technical details"
+
+msgid "Sürüm"
+msgstr "Version"
+
+msgid "Arayüz"
+msgstr "Interface"
+
+msgid "Slint (Native Rust)"
+msgstr "Slint (native Rust)"
+
+msgid "Platform"
+msgstr "Platform"
+
+msgid "Windows (x64)"
+msgstr "Windows"
+
+msgid "Desteklenen Kaynaklar"
+msgstr "Supported sources"
+
+msgid "Registry, Store, Steam, Winget, Scoop, Chocolatey"
+msgstr "Registry, Store, Steam, Winget, Scoop, Chocolatey"
+
+msgid "Lisans"
+msgstr "License"
+
+msgid "MIT"
+msgstr "MIT"
+
+msgid "Geliştirici & Sosyal Medya"
+msgstr "Developer & social media"
+
+msgid "Instagram"
+msgstr "Instagram"
+
+msgid "@ferit22901"
+msgstr "@ferit22901"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "Memati8383"
+msgstr "Memati8383"
+
+msgid "Henüz kaldırma geçmişi yok."
+msgstr "No uninstall history yet."
+
+msgid "Kayıt bulunamadı."
+msgstr "No records found."
+
+msgid "Korumalı"
+msgstr "Protected"
+
+msgid "Klasör"
+msgstr "Folder"
+
+msgid "Kaldır"
+msgstr "Uninstall"
+
+msgid "Onay gerekli"
+msgstr "Confirmation required"
+
+msgid "Vazgeç"
+msgstr "Cancel"
