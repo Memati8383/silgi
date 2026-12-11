@@ -15,6 +15,43 @@ struct DisabledStartup {
     value: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct DisabledService {
+    id: String,
+    name: String,
+    /// Original "Start" value: auto, delayed-auto, demand or disabled.
+    mode: String,
+}
+
+fn read_disabled_services() -> Vec<DisabledService> {
+    std::fs::read_to_string(paths::disabled_services_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_disabled_services(items: &[DisabledService]) -> Result<()> {
+    crate::core::util::write_json_atomic(&paths::disabled_services_path(), &items)
+}
+
+/// Read the service start mode straight from the registry: `sc qc` output is
+/// localized, the `Start` DWORD is not. 2 = auto, 3 = demand, 4 = disabled;
+/// `DelayedAutostart` distinguishes delayed auto from plain auto.
+fn service_start_mode(name: &str) -> String {
+    let path = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
+    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(path, KEY_READ) else {
+        return "demand".into();
+    };
+    let start: u32 = key.get_value("Start").unwrap_or(3);
+    let delayed: u32 = key.get_value("DelayedAutostart").unwrap_or(0);
+    match start {
+        2 if delayed == 1 => "delayed-auto".into(),
+        2 => "auto".into(),
+        4 => "disabled".into(),
+        _ => "demand".into(),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawService {
@@ -58,9 +95,9 @@ fn startup_approved_key_for_run(key: &str) -> Option<&'static str> {
         Some(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
     } else if key.eq_ignore_ascii_case(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run") {
         Some(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
-    } else if key.eq_ignore_ascii_case(
-        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
-    ) {
+    } else if key
+        .eq_ignore_ascii_case(r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run")
+    {
         Some(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32")
     } else {
         None
@@ -100,8 +137,8 @@ fn read_run_key(
             continue;
         }
         let id = format!("startup:reg:{key}#{name}");
-        let enabled = !disabled.iter().any(|item| item.id == id)
-            && is_startup_approved(approved_key, &name);
+        let enabled =
+            !disabled.iter().any(|item| item.id == id) && is_startup_approved(approved_key, &name);
         out.push(StartupEntry {
             id,
             name: name.clone(),
@@ -305,20 +342,55 @@ pub fn toggle_startup(id: &str, enabled: bool) -> Result<()> {
                 name: name.to_string(),
                 value,
             });
-            root.delete_value(name)?;
+            // Persist the backup first: if this write fails, the registry value
+            // must still exist. Deleting first made a disk-full/crash lose the
+            // startup entry permanently.
             write_disabled(&disabled)?;
+            root.delete_value(name)?;
         }
         return Ok(());
     }
 
     if let Some(name) = id.strip_prefix("startup:service:") {
-        let start = if enabled { "auto" } else { "disabled" };
-        // `sc config` prints "FAILED 1060" without the word "error" even in
-        // English, so only the exit code is trustworthy here.
-        let (code, output) =
-            crate::core::util::run_capture_code("sc.exe", &["config", name, "start=", start])?;
-        if code != 0 {
-            anyhow::bail!("{code}: {}", output.trim());
+        if enabled {
+            // Restore the mode the service had before Silgi disabled it.
+            // Always using `auto` silently promoted manual services to
+            // automatic (and lost the delayed-auto flag).
+            let mut disabled = read_disabled_services();
+            let mode = disabled
+                .iter()
+                .find(|item| item.name.eq_ignore_ascii_case(name))
+                .map(|item| item.mode.clone())
+                .unwrap_or_else(|| "demand".into());
+            let (code, output) =
+                crate::core::util::run_capture_code("sc.exe", &["config", name, "start=", &mode])?;
+            if code != 0 {
+                anyhow::bail!("{code}: {}", output.trim());
+            }
+            disabled.retain(|item| !item.name.eq_ignore_ascii_case(name));
+            write_disabled_services(&disabled)?;
+        } else {
+            let mode = service_start_mode(name);
+            if mode == "disabled" {
+                return Ok(());
+            }
+            // Persist the backup before disabling: a crash between the two
+            // must not lose the original start mode.
+            let mut disabled = read_disabled_services();
+            disabled.retain(|item| !item.name.eq_ignore_ascii_case(name));
+            disabled.push(DisabledService {
+                id: id.to_string(),
+                name: name.to_string(),
+                mode,
+            });
+            write_disabled_services(&disabled)?;
+            let (code, output) = crate::core::util::run_capture_code(
+                "sc.exe",
+                &["config", name, "start=", "disabled"],
+            )?;
+            if code != 0 {
+                anyhow::bail!("{code}: {}", output.trim());
+            }
         }
         return Ok(());
     }

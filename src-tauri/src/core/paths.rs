@@ -13,6 +13,13 @@ fn portable_mode() -> bool {
 }
 
 pub fn data_dir() -> PathBuf {
+    // Tests and portable setups can redirect all state to a throwaway folder
+    // without touching the real user profile.
+    if let Some(custom) = std::env::var_os("SILGI_DATA_DIR") {
+        let dir = PathBuf::from(custom);
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
     let dir = if portable_mode() {
         exe_dir().unwrap_or_else(|| PathBuf::from(".")).join("data")
     } else {
@@ -52,6 +59,12 @@ pub fn history_path() -> PathBuf {
 
 pub fn disabled_startup_path() -> PathBuf {
     data_dir().join("disabled-startup.json")
+}
+
+/// Original start mode of every service Silgi disabled, so enabling it again
+/// restores "auto"/"delayed-auto"/"demand" instead of guessing.
+pub fn disabled_services_path() -> PathBuf {
+    data_dir().join("disabled-services.json")
 }
 
 pub fn rules_cache_path() -> PathBuf {
