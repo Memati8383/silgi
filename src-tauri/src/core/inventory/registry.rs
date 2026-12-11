@@ -57,13 +57,17 @@ fn read_u32(key: &RegKey, name: &str) -> Option<u32> {
 fn install_date(raw: Option<String>) -> Option<String> {
     let raw = raw?;
     let raw = raw.trim();
-    if raw.len() >= 8 && raw[..8].chars().all(|c| c.is_ascii_digit()) {
-        return Some(format!("{}-{}-{}", &raw[..4], &raw[4..6], &raw[6..8]));
+    if let Some(prefix) = raw.get(..8)
+        && prefix.chars().all(|c| c.is_ascii_digit())
+    {
+        return Some(format!(
+            "{}-{}-{}",
+            &prefix[..4],
+            &prefix[4..6],
+            &prefix[6..8]
+        ));
     }
-    if raw.len() >= 10 {
-        return Some(raw[..10].to_string());
-    }
-    None
+    raw.get(..10).map(|v| v.to_string())
 }
 
 fn guid_from(text: &str) -> Option<String> {
@@ -78,10 +82,9 @@ fn detect_installer(
     uninstall: Option<&str>,
     quiet: Option<&str>,
     windows_installer: bool,
-    product_code: Option<&str>,
     display_icon: Option<&str>,
 ) -> InstallerKind {
-    if windows_installer || product_code.is_some() {
+    if windows_installer {
         return InstallerKind::Msi;
     }
     let combined = format!(
@@ -93,7 +96,11 @@ fn detect_installer(
     .to_ascii_lowercase();
     if combined.contains("msiexec") {
         InstallerKind::Msi
-    } else if combined.contains("unins") || combined.contains("inno setup") {
+    } else if combined.contains("nsis") || combined.contains("uninstall.exe") {
+        // NSIS uses ``uninstall.exe``; this must be checked before the Inno
+        // branch because ``uninstall.exe`` also contains the ``unins`` prefix.
+        InstallerKind::Nsis
+    } else if combined.contains("inno setup") || combined.contains("unins") {
         InstallerKind::Inno
     } else if combined.contains("installshield") {
         InstallerKind::InstallShield
@@ -101,8 +108,6 @@ fn detect_installer(
         || combined.contains("app-") && combined.contains("update.exe")
     {
         InstallerKind::Squirrel
-    } else if combined.contains("uninstall.exe") {
-        InstallerKind::Nsis
     } else {
         InstallerKind::Unknown
     }
@@ -154,11 +159,21 @@ pub fn read_registry_apps() -> Vec<AppEntry> {
                 uninstall_string.as_deref(),
                 quiet_uninstall_string.as_deref(),
                 windows_installer,
-                product_code.as_deref(),
                 display_icon.as_deref(),
             );
 
-            let registry_path = format!("{}\\{}\\{}", view.hive_label, view.path, name);
+            // reg.exe always runs against the 64-bit view by default. Mapping
+            // 32-bit entries to the literal WOW6432Node path makes export and
+            // delete target the same key that was read above.
+            let view_path = if view.is_64 {
+                view.path.to_string()
+            } else {
+                view.path
+                    .strip_prefix("SOFTWARE\\")
+                    .map(|rest| format!("SOFTWARE\\WOW6432Node\\{rest}"))
+                    .unwrap_or_else(|| view.path.to_string())
+            };
+            let registry_path = format!("{}\\{}\\{}", view.hive_label, view_path, name);
             let estimated_kb = read_u32(&key, "EstimatedSize");
             let install_location = read_string(&key, "InstallLocation");
             let is_protected = no_remove
@@ -268,12 +283,22 @@ mod tests {
     #[test]
     fn detects_installers() {
         assert_eq!(
-            detect_installer(Some("unins000.exe"), None, false, None, None),
+            detect_installer(Some("unins000.exe"), None, false, None),
             InstallerKind::Inno
         );
         assert_eq!(
-            detect_installer(Some("msiexec /x {X}"), None, false, None, None),
+            detect_installer(Some("msiexec /x {X}"), None, false, None),
             InstallerKind::Msi
+        );
+        // NSIS also ships `uninstall.exe`, which used to be classified as Inno
+        // because it contains the `unins` prefix.
+        assert_eq!(
+            detect_installer(Some("C:\\App\\uninstall.exe"), None, false, None),
+            InstallerKind::Nsis
+        );
+        assert_eq!(
+            detect_installer(Some("C:\\App\\unins000.exe"), None, false, None),
+            InstallerKind::Inno
         );
     }
 }

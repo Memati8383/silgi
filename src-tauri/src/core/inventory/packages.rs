@@ -222,8 +222,10 @@ pub fn list_packages() -> Vec<PackageEntry> {
         }
     }
     for app in crate::core::inventory::winget::read_winget_apps() {
+        let package_id =
+            winget_package_id(app.uninstall_string.as_deref()).unwrap_or_else(|| app.name.clone());
         packages.push(PackageEntry {
-            id: format!("winget:{}", app.name),
+            id: format!("winget:{package_id}"),
             name: app.name,
             version: app.version,
             manager: "winget".into(),
@@ -244,6 +246,19 @@ pub fn list_packages() -> Vec<PackageEntry> {
 #[allow(dead_code)]
 fn package_id(manager: &str, name: &str) -> String {
     format!("{manager}:{}", short_hash(name))
+}
+
+/// Winget needs the exact package id (``Publisher.Package``), not the display
+/// name. The inventory stores it inside the generated uninstall command.
+fn winget_package_id(uninstall: Option<&str>) -> Option<String> {
+    let text = uninstall?;
+    let rest = text.get(text.find("--id")? + 4..)?.trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    if let Some(quoted) = rest.strip_prefix('"') {
+        quoted.split('"').next().map(str::to_string)
+    } else {
+        rest.split_whitespace().next().map(str::to_string)
+    }
 }
 
 fn is_safe_pkg_name(name: &str) -> bool {

@@ -57,12 +57,27 @@ where
     T: Serialize + DeserializeOwned,
     F: FnOnce() -> T,
 {
+    cached_filtered(name, ttl_secs, force, build, |_| true)
+}
+
+/// Like [`cached`], but only stores the value when `keep` accepts it. Used for
+/// sources where an empty result usually means "the scan failed" rather than
+/// "the user really has nothing installed"; caching that empty value used to
+/// hide every application for the whole TTL.
+pub fn cached_filtered<T, F, P>(name: &str, ttl_secs: u64, force: bool, build: F, keep: P) -> T
+where
+    T: Serialize + DeserializeOwned,
+    F: FnOnce() -> T,
+    P: FnOnce(&T) -> bool,
+{
     if !force && let Some(value) = read_value(name, ttl_secs) {
         return value;
     }
 
     let value = build();
-    write_value(name, &value);
+    if keep(&value) {
+        write_value(name, &value);
+    }
     value
 }
 

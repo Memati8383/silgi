@@ -158,7 +158,13 @@ pub fn list_apps_cached(settings: &Settings, force: bool) -> Vec<AppEntry> {
         "inventory-{}-{}",
         settings.include_store as u8, settings.include_portable as u8
     );
-    let apps = cache::cached(&key, INVENTORY_TTL_SECS, force, || scan_apps(settings));
+    let apps = cache::cached_filtered(
+        &key,
+        INVENTORY_TTL_SECS,
+        force,
+        || scan_apps(settings),
+        |apps| !apps.is_empty(),
+    );
     finalize(apps)
 }
 
