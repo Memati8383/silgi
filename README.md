@@ -54,9 +54,12 @@ rustup target add aarch64-pc-windows-msvc
 cargo build --manifest-path src-tauri\Cargo.toml --release --target aarch64-pc-windows-msvc
 ```
 
-`v*` etiketli sürümlerde `.github/workflows/release.yml` hem `x86_64` hem de
-`aarch64` ikililerini derleyip GitHub Releases'e ekler. Güncelleyici, çalışan
-ikilinin mimarisine uyan varlığı indirir.
+Yerel ARM64 derlemesi için Visual Studio'da "MSVC v143 - VS 2022 C++ ARM64/ARM64EC
+build tools" bileşeni kurulu olmalıdır; GitHub Actions `windows-latest`
+görüntüsünde hazırdır. `v*` etiketli sürümlerde `.github/workflows/release.yml`
+hem `x86_64` hem de `aarch64` ikililerini derleyip GitHub Releases'e ekler.
+Güncelleyici, çalışan ikilinin mimarisine uyan varlığı indirir ve CLI ikilisini
+asla seçmez.
 
 ### Güncelleme uç noktası
 
