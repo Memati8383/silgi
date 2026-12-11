@@ -177,11 +177,10 @@ fn canonicalize_deep(path: &Path) -> PathBuf {
         };
         existing = parent.to_path_buf();
     }
-    let mut result =
-        fs::canonicalize(&existing).unwrap_or_else(|_| lexical_absolute(&existing));
+    let mut result = fs::canonicalize(&existing).unwrap_or_else(|_| lexical_absolute(&existing));
     for part in suffix.iter().rev() {
         let text = part.to_string_lossy();
-        let trimmed = text.trim_end_matches(|c: char| c == '.' || c == ' ');
+        let trimmed = text.trim_end_matches(['.', ' ']);
         if !trimmed.is_empty() {
             result.push(trimmed);
         }

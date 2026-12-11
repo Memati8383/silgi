@@ -435,7 +435,9 @@ mod tests {
                     assert!(is_protected_path(&other.join("Documents\\file.txt")));
                 }
             }
-            assert!(is_protected_path(&users.join("Public\\Desktop\\shared.lnk")));
+            assert!(is_protected_path(
+                &users.join("Public\\Desktop\\shared.lnk")
+            ));
             assert!(is_protected_path(&users.join("Public")));
         }
     }
