@@ -1,4 +1,6 @@
 import { Button, LineEdit, ListView, ScrollView, Switch } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+export { Theme } from "theme.slint";
 
 export struct TopApp {
     name: string,
@@ -19,6 +21,25 @@ export struct UiRow {
     folder-path: string,
     has-remove: bool,
     remove-label: string,
+    selectable: bool,
+    selected: bool,
+}
+
+export struct AppSettings {
+    days: int,
+    restore-point: bool,
+    scan-leftovers: bool,
+    quarantine-leftovers: bool,
+    language: string,
+    deep-registry: bool,
+    confirm-delete: bool,
+    close-apps: bool,
+    show-system: bool,
+    compact: bool,
+    auto-refresh: bool,
+    theme: string,
+    auto-update: bool,
+    real-time-monitor: bool,
 }
 
 component NavItem inherits Rectangle {
@@ -31,9 +52,9 @@ component NavItem inherits Rectangle {
 
     height: 34px;
     border-radius: 8px;
-    background: active ? #232A3B : (ta.has-hover ? #1B202E : transparent);
+    background: active ? Theme.active : (ta.has-hover ? Theme.hover : transparent);
     border-width: active ? 1px : 0px;
-    border-color: #334155;
+    border-color: Theme.border-strong;
     accessible-role: button;
     accessible-label: root.label;
 
@@ -49,12 +70,12 @@ component NavItem inherits Rectangle {
             source: root.icon;
             width: 16px;
             height: 16px;
-            colorize: root.active ? #60A5FA : #94A3B8;
+            colorize: root.active ? Theme.accent : Theme.muted;
             y: (parent.height - self.height) / 2;
         }
         if !root.collapsed: Text {
             text: root.label;
-            color: root.active ? #F8FAFC : #94A3B8;
+            color: root.active ? Theme.text : Theme.muted;
             font-size: 13px;
             font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
@@ -65,13 +86,13 @@ component NavItem inherits Rectangle {
             height: 20px;
             min-width: 28px;
             border-radius: 10px;
-            background: #272E3F;
+            background: Theme.chip-border;
             HorizontalLayout {
                 padding-left: 7px;
                 padding-right: 7px;
                 Text {
                     text: root.count-badge;
-                    color: #94A3B8;
+                    color: Theme.muted;
                     font-size: 11px;
                     vertical-alignment: center;
                     horizontal-alignment: center;
@@ -88,9 +109,9 @@ component StatCard inherits Rectangle {
 
     height: 76px;
     border-radius: 10px;
-    background: #171A23;
+    background: Theme.surface-2;
     border-width: 1px;
-    border-color: #252A38;
+    border-color: Theme.border;
 
     VerticalLayout {
         padding: 14px;
@@ -98,12 +119,12 @@ component StatCard inherits Rectangle {
         alignment: center;
         Text {
             text: root.label;
-            color: #94A3B8;
+            color: Theme.muted;
             font-size: 11.5px;
         }
         if !root.loading: Text {
             text: root.value;
-            color: #F8FAFC;
+            color: Theme.text;
             font-size: 20px;
             font-weight: 700;
         }
@@ -111,18 +132,18 @@ component StatCard inherits Rectangle {
             height: 20px;
             width: 60%;
             border-radius: 6px;
-            background: #232836;
+            background: Theme.rail;
         }
     }
 }
 
 export component AppWindow inherits Window {
-    title: "Silgi — Windows uygulama temizleyici";
+    title: @tr("Silgi — Windows uygulama temizleyici");
     preferred-width: 1220px;
     preferred-height: 800px;
     min-width: 900px;
     min-height: 600px;
-    background: #0E1016;
+    background: Theme.bg;
 
     // 0:Anasayfa, 1:Uygulamalar, 2:Kalıntılar, 3:İzleyici, 4:Başlangıç,
     // 5:Özellikler, 6:Güncellemeler, 7:Uzantılar, 8:Paketler,
@@ -132,12 +153,12 @@ export component AppWindow inherits Window {
     in-out property <int> app-filter: 0; // 0:Tümü, 1:Masaüstü, 2:Store, 3:Oyunlar, 4:Paketler, 5:Taşınabilir
     in-out property <string> search-query: "";
     in-out property <[UiRow]> rows: [];
-    in-out property <string> status-text: "Hazır";
+    in-out property <string> status-text: @tr("Hazır");
     in-out property <bool> is-loading: false;
     in-out property <bool> is-elevated: false;
 
-    in-out property <string> page-title: "Anasayfa";
-    in-out property <string> page-subtitle: "Sistem özeti, uygulama dağılımı ve hızlı işlemler.";
+    in-out property <string> page-title: @tr("Anasayfa");
+    in-out property <string> page-subtitle: @tr("Sistem özeti, uygulama dağılımı ve hızlı işlemler.");
 
     // Stats
     in-out property <string> stat-total-apps: "0";
@@ -160,7 +181,8 @@ export component AppWindow inherits Window {
 
     // Settings properties
     in property <bool> is-admin: false;
-    in property <string> app-version: "0.1.0";
+    in property <string> app-version: "0.2.0";
+    in property <string> app-arch: "";
     in-out property <int> cfg-quarantine-days: 30;
     in-out property <bool> cfg-restore-point: true;
     in-out property <bool> cfg-quarantine-leftovers: true;
@@ -172,6 +194,22 @@ export component AppWindow inherits Window {
     in-out property <bool> cfg-show-system-apps: false;
     in-out property <bool> cfg-compact-list: false;
     in-out property <bool> cfg-auto-refresh: true;
+    in-out property <string> cfg-theme: "system";
+    in-out property <bool> cfg-auto-update: true;
+    in-out property <bool> cfg-real-time-monitor: true;
+
+    // Batch selection in the Uygulamalar tab.
+    in-out property <int> selected-count: 0;
+
+    // Update banner and settings card.
+    in-out property <bool> update-available: false;
+    in-out property <string> update-version: "";
+    in-out property <string> update-status: "";
+    in-out property <bool> is-updating: false;
+
+    // Live install monitor.
+    in-out property <bool> watch-active: false;
+    in-out property <int> watch-count: 0;
 
     // Confirmation overlay state; the backend is never asked to delete
     // anything until the user confirms here.
@@ -187,27 +225,37 @@ export component AppWindow inherits Window {
     callback refresh-clicked();
     callback toggle-row(string, bool);
     callback remove-row(string);
+    callback toggle-select(string);
+    callback select-all(bool);
+    callback batch-remove();
+    callback check-updates();
+    callback install-update();
+    callback watch-poll();
+    callback clear-watch();
     callback open-folder(string);
     callback open-url(string);
     callback relaunch-elevated();
-    callback save-settings(int, bool, bool, bool, string, bool, bool, bool, bool, bool, bool);
+    callback save-settings(AppSettings);
     callback clear-history-clicked();
     callback clear-cache-clicked();
 
     function persist-settings() {
-        root.save-settings(
-            root.cfg-quarantine-days,
-            root.cfg-restore-point,
-            root.cfg-auto-scan-leftovers,
-            root.cfg-quarantine-leftovers,
-            root.cfg-language,
-            root.cfg-deep-registry-scan,
-            root.cfg-confirm-before-delete,
-            root.cfg-close-running-apps,
-            root.cfg-show-system-apps,
-            root.cfg-compact-list,
-            root.cfg-auto-refresh,
-        );
+        root.save-settings({
+            days: root.cfg-quarantine-days,
+            restore-point: root.cfg-restore-point,
+            scan-leftovers: root.cfg-auto-scan-leftovers,
+            quarantine-leftovers: root.cfg-quarantine-leftovers,
+            language: root.cfg-language,
+            deep-registry: root.cfg-deep-registry-scan,
+            confirm-delete: root.cfg-confirm-before-delete,
+            close-apps: root.cfg-close-running-apps,
+            show-system: root.cfg-show-system-apps,
+            compact: root.cfg-compact-list,
+            auto-refresh: root.cfg-auto-refresh,
+            theme: root.cfg-theme,
+            auto-update: root.cfg-auto-update,
+            real-time-monitor: root.cfg-real-time-monitor,
+        });
     }
 
     function ask-remove(id: string, title: string, action: string, label: string) {
@@ -216,11 +264,13 @@ export component AppWindow inherits Window {
             root.confirm-action = action;
             root.confirm-title = label;
             root.confirm-message = action == "clear-history"
-                ? "Tüm işlem geçmişi kalıcı olarak silinecek. Bu işlem geri alınamaz."
-                : title + " için " + label + " işlemi uygulanacak.";
+                ? @tr("Tüm işlem geçmişi kalıcı olarak silinecek. Bu işlem geri alınamaz.")
+                : @tr("{} için {} işlemi uygulanacak.", title, label);
             root.confirm-open = true;
         } else if action == "clear-history" {
             root.clear-history-clicked();
+        } else if action == "batch-remove" {
+            root.batch-remove();
         } else {
             root.remove-row(id);
         }
@@ -236,18 +286,25 @@ export component AppWindow inherits Window {
         triggered => { root.refresh-clicked(); }
     }
 
+    // Live install monitor: cheap polling while the Monitor tab is visible.
+    Timer {
+        interval: 3s;
+        running: root.active-tab == 3 && root.cfg-real-time-monitor && !root.is-loading;
+        triggered => { root.watch-poll(); }
+    }
+
     HorizontalLayout {
         // Sidebar
         Rectangle {
             width: root.sidebar-collapsed ? 72px : 232px;
-            background: #13161F;
+            background: Theme.sidebar;
             animate width { duration: 180ms; easing: ease-in-out; }
 
             Rectangle {
                 x: parent.width - 1px;
                 width: 1px;
                 height: 100%;
-                background: #232836;
+                background: Theme.rail;
             }
 
             // The sidebar holds 13 navigation entries plus the elevation badge;
@@ -269,49 +326,49 @@ export component AppWindow inherits Window {
                     if !root.sidebar-collapsed: VerticalLayout {
                         alignment: center;
                         Text {
-                            text: "Silgi";
-                            color: #F8FAFC;
+                            text: @tr("Silgi");
+                            color: Theme.text;
                             font-size: 15px;
                             font-weight: 700;
                         }
                         Text {
-                            text: "Windows uygulama temizleyici";
-                            color: #94A3B8;
+                            text: @tr("Windows uygulama temizleyici");
+                            color: Theme.muted;
                             font-size: 10.5px;
                         }
                     }
                 }
 
-                if !root.sidebar-collapsed: Text { text: "KİTAPLIK"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Anasayfa"; icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Uygulamalar"; icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Kalıntılar"; icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "İzleyici"; icon: @image-url("icons/monitor.svg"); active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Başlangıç"; icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
+                if !root.sidebar-collapsed: Text { text: @tr("KİTAPLIK"); color: Theme.muted; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Anasayfa"); icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Uygulamalar"); icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Kalıntılar"); icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("İzleyici"); icon: @image-url("icons/monitor.svg"); active: root.active-tab == 3; clicked => { root.active-tab = 3; root.tab-changed(3); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Başlangıç"); icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
 
                 Rectangle { height: 8px; }
-                if !root.sidebar-collapsed: Text { text: "SİSTEM"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Windows özellikleri"; icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Güncellemeler"; icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Tarayıcı uzantıları"; icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Paket yöneticileri"; icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
+                if !root.sidebar-collapsed: Text { text: @tr("SİSTEM"); color: Theme.muted; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Windows özellikleri"); icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Güncellemeler"); icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Tarayıcı uzantıları"); icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Paket yöneticileri"); icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
 
                 Rectangle { height: 8px; }
-                if !root.sidebar-collapsed: Text { text: "GÜVENLİK"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Karantina"; icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Geçmiş"; icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
+                if !root.sidebar-collapsed: Text { text: @tr("GÜVENLİK"); color: Theme.muted; font-size: 10.5px; font-weight: 600; }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Karantina"); icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Geçmiş"); icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
 
                 Rectangle { vertical-stretch: 1; }
 
-                NavItem { collapsed: root.sidebar-collapsed; label: "Ayarlar"; icon: @image-url("icons/settings.svg"); active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
-                NavItem { collapsed: root.sidebar-collapsed; label: "Hakkında"; icon: @image-url("icons/about.svg"); active: root.active-tab == 12; clicked => { root.active-tab = 12; root.tab-changed(12); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Ayarlar"); icon: @image-url("icons/settings.svg"); active: root.active-tab == 11; clicked => { root.active-tab = 11; root.tab-changed(11); } }
+                NavItem { collapsed: root.sidebar-collapsed; label: @tr("Hakkında"); icon: @image-url("icons/about.svg"); active: root.active-tab == 12; clicked => { root.active-tab = 12; root.tab-changed(12); } }
 
                 Rectangle {
                     height: 34px;
                     border-radius: 8px;
-                    background: #1A1E29;
+                    background: Theme.surface-2;
                     border-width: 1px;
-                    border-color: #272C3B;
+                    border-color: Theme.chip-border;
                     TouchArea {
                         clicked => {
                             if (!root.is-elevated) {
@@ -327,12 +384,12 @@ export component AppWindow inherits Window {
                             width: 8px;
                             height: 8px;
                             border-radius: 4px;
-                            background: root.is-elevated ? #22C55E : #F59E0B;
+                            background: root.is-elevated ? Theme.success : Theme.warn;
                             y: (parent.height - self.height) / 2;
                         }
                         if !root.sidebar-collapsed: Text {
-                            text: root.is-elevated ? "Yönetici izni var" : "Yönetici izni yok";
-                            color: #CBD5E1;
+                            text: root.is-elevated ? @tr("Yönetici izni var") : @tr("Yönetici izni yok");
+                            color: Theme.soft;
                             font-size: 12px;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -356,18 +413,18 @@ export component AppWindow inherits Window {
                     width: 34px;
                     height: 34px;
                     border-radius: 8px;
-                    background: sidebar-toggle-ta.has-hover ? #1E2433 : #171B26;
+                    background: sidebar-toggle-ta.has-hover ? Theme.surface-3 : Theme.surface-2;
                     border-width: 1px;
-                    border-color: #272E3F;
+                    border-color: Theme.chip-border;
                     accessible-role: button;
-                    accessible-label: root.sidebar-collapsed ? "Kenar çubuğunu genişlet" : "Kenar çubuğunu daralt";
+                    accessible-label: root.sidebar-collapsed ? @tr("Kenar çubuğunu genişlet") : @tr("Kenar çubuğunu daralt");
                     y: (parent.height - self.height) / 2;
                     sidebar-toggle-ta := TouchArea {
                         clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
                     }
                     Text {
                         text: root.sidebar-collapsed ? "»" : "«";
-                        color: #CBD5E1;
+                        color: Theme.soft;
                         font-size: 15px;
                         font-weight: 700;
                         horizontal-alignment: center;
@@ -379,32 +436,37 @@ export component AppWindow inherits Window {
                     spacing: 2px;
                     Text {
                         text: root.page-title;
-                        color: #F8FAFC;
+                        color: Theme.text;
                         font-size: 24px;
                         font-weight: 700;
                     }
                     Text {
                         text: root.page-subtitle;
-                        color: #94A3B8;
+                        color: Theme.muted;
                         font-size: 12.5px;
                     }
                 }
                 if root.active-tab != 11 && root.active-tab != 12: Button {
                     height: 30px;
-                    text: root.is-loading ? "Yükleniyor..." : "Yenile";
+                    text: root.is-loading ? @tr("Yükleniyor...") : @tr("Yenile");
                     enabled: !root.is-loading;
                     clicked => { root.refresh-clicked(); }
+                }
+                if root.update-available: Button {
+                    height: 30px;
+                    text: @tr("Güncelle");
+                    clicked => { root.active-tab = 11; root.tab-changed(11); }
                 }
                 Rectangle {
                     height: 26px;
                     min-width: 56px;
                     border-radius: 6px;
-                    background: #171A23;
+                    background: Theme.surface-2;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     Text {
                         text: "v" + root.app-version;
-                        color: #94A3B8;
+                        color: Theme.muted;
                         font-size: 11px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -415,10 +477,10 @@ export component AppWindow inherits Window {
             // 4 Stat Cards on Anasayfa & Uygulamalar tabs
             if root.active-tab == 0 || root.active-tab == 1: HorizontalLayout {
                 spacing: 12px;
-                StatCard { horizontal-stretch: 1; label: "Kurulu uygulama"; value: root.stat-total-apps; loading: root.is-loading; }
-                StatCard { horizontal-stretch: 1; label: "Toplam boyut"; value: root.stat-total-size; loading: root.is-loading; }
-                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Başlangıç (Etkin / Toplam)" : "Store uygulaması"; value: root.active-tab == 0 ? root.stat-startup : root.stat-store-apps; loading: root.is-loading; }
-                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Tarayıcı uzantısı" : "Taşınabilir"; value: root.active-tab == 0 ? root.stat-extensions : root.stat-portable-apps; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: @tr("Kurulu uygulama"); value: root.stat-total-apps; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: @tr("Toplam boyut"); value: root.stat-total-size; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? @tr("Başlangıç (Etkin / Toplam)") : @tr("Store uygulaması"); value: root.active-tab == 0 ? root.stat-startup : root.stat-store-apps; loading: root.is-loading; }
+                StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? @tr("Tarayıcı uzantısı") : @tr("Taşınabilir"); value: root.active-tab == 0 ? root.stat-extensions : root.stat-portable-apps; loading: root.is-loading; }
             }
 
             // Dashboard 3-card summary on Anasayfa. It is hidden on short
@@ -429,29 +491,29 @@ export component AppWindow inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 16px;
                         spacing: 8px;
-                        Text { text: "Uygulama Dağılımı"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        Text { text: @tr("Uygulama Dağılımı"); color: Theme.text; font-size: 14px; font-weight: 600; }
                         for bar in [
-                            { label: "Masaüstü", val: root.stat-desktop-apps, ratio: root.ratio-desktop, col: #3B82F6 },
-                            { label: "Microsoft Store", val: root.stat-store-apps, ratio: root.ratio-store, col: #10B981 },
-                            { label: "Paket Yöneticileri", val: root.stat-pkg-apps, ratio: root.ratio-pkg, col: #F59E0B },
-                            { label: "Oyunlar (Steam)", val: root.stat-game-apps, ratio: root.ratio-game, col: #8B5CF6 },
-                            { label: "Taşınabilir", val: root.stat-portable-apps, ratio: root.ratio-portable, col: #EC4899 },
+                            { label: @tr("Masaüstü"), val: root.stat-desktop-apps, ratio: root.ratio-desktop, col: Theme.accent },
+                            { label: @tr("Microsoft Store"), val: root.stat-store-apps, ratio: root.ratio-store, col: #10B981 },
+                            { label: @tr("Paket Yöneticileri"), val: root.stat-pkg-apps, ratio: root.ratio-pkg, col: Theme.warn },
+                            { label: @tr("Oyunlar (Steam)"), val: root.stat-game-apps, ratio: root.ratio-game, col: #8B5CF6 },
+                            { label: @tr("Taşınabilir"), val: root.stat-portable-apps, ratio: root.ratio-portable, col: #EC4899 },
                         ]: VerticalLayout {
                             spacing: 3px;
                             HorizontalLayout {
-                                Text { text: bar.label; color: #94A3B8; font-size: 12px; horizontal-stretch: 1; }
-                                Text { text: bar.val; color: #F8FAFC; font-size: 12px; font-weight: 600; }
+                                Text { text: bar.label; color: Theme.muted; font-size: 12px; horizontal-stretch: 1; }
+                                Text { text: bar.val; color: Theme.text; font-size: 12px; font-weight: 600; }
                             }
                             Rectangle {
                                 height: 5px;
                                 border-radius: 3px;
-                                background: #232836;
+                                background: Theme.rail;
                                 Rectangle {
                                     x: 0px;
                                     height: 100%;
@@ -466,46 +528,46 @@ export component AppWindow inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 16px;
                         spacing: 8px;
-                        Text { text: "En Büyük Uygulamalar"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        Text { text: @tr("En Büyük Uygulamalar"); color: Theme.text; font-size: 14px; font-weight: 600; }
                         if root.top-apps.length == 0: Text {
-                            text: root.is-loading ? "Yükleniyor..." : "Boyut bilgisi yok.";
-                            color: #94A3B8;
+                            text: root.is-loading ? @tr("Yükleniyor...") : @tr("Boyut bilgisi yok.");
+                            color: Theme.muted;
                             font-size: 12px;
                         }
                         for app in root.top-apps: HorizontalLayout {
                             spacing: 8px;
-                            Text { text: app.name; color: #CBD5E1; font-size: 12px; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: app.size-text; color: #F8FAFC; font-size: 12px; font-weight: 600; }
+                            Text { text: app.name; color: Theme.soft; font-size: 12px; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: app.size-text; color: Theme.text; font-size: 12px; font-weight: 600; }
                         }
                     }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 16px;
                         spacing: 10px;
-                        Text { text: "Sistem & Hızlı İşlemler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
-                        HorizontalLayout { Text { text: "Karantina oturumları"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-quarantine; color: #F8FAFC; font-size: 12.5px; font-weight: 600; } }
-                        HorizontalLayout { Text { text: "Geçmiş kayıtları"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-history; color: #F8FAFC; font-size: 12.5px; font-weight: 600; } }
+                        Text { text: @tr("Sistem & Hızlı İşlemler"); color: Theme.text; font-size: 14px; font-weight: 600; }
+                        HorizontalLayout { Text { text: @tr("Karantina oturumları"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-quarantine; color: Theme.text; font-size: 12.5px; font-weight: 600; } }
+                        HorizontalLayout { Text { text: @tr("Geçmiş kayıtları"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-history; color: Theme.text; font-size: 12.5px; font-weight: 600; } }
                         Rectangle { vertical-stretch: 1; }
                         VerticalLayout {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 8px;
-                                Button { horizontal-stretch: 1; text: "Uygulamalar"; clicked => { root.active-tab = 1; root.tab-changed(1); } }
-                                Button { horizontal-stretch: 1; text: "Başlangıç"; clicked => { root.active-tab = 4; root.tab-changed(4); } }
+                                Button { horizontal-stretch: 1; text: @tr("Uygulamalar"); clicked => { root.active-tab = 1; root.tab-changed(1); } }
+                                Button { horizontal-stretch: 1; text: @tr("Başlangıç"); clicked => { root.active-tab = 4; root.tab-changed(4); } }
                             }
-                            Button { horizontal-stretch: 1; text: "Karantina"; clicked => { root.active-tab = 9; root.tab-changed(9); } }
+                            Button { horizontal-stretch: 1; text: @tr("Karantina"); clicked => { root.active-tab = 9; root.tab-changed(9); } }
                         }
                     }
                 }
@@ -522,13 +584,13 @@ export component AppWindow inherits Window {
                     LineEdit {
                         horizontal-stretch: 1;
                         height: 36px;
-                        placeholder-text: "Ara...";
+                        placeholder-text: @tr("Ara...");
                         text <=> root.search-query;
                         edited(val) => { root.search-changed(val); }
                     }
                     Button {
                         height: 36px;
-                        text: root.is-loading ? "Yükleniyor..." : "Yenile";
+                        text: root.is-loading ? @tr("Yükleniyor...") : @tr("Yenile");
                         enabled: !root.is-loading;
                         clicked => { root.refresh-clicked(); }
                     }
@@ -536,12 +598,12 @@ export component AppWindow inherits Window {
 
                 if root.active-tab == 1: HorizontalLayout {
                     spacing: 6px;
-                    for f[fidx] in ["Tümü", "Masaüstü", "Store", "Oyunlar", "Paketler", "Taşınabilir"]: Rectangle {
+                    for f[fidx] in [@tr("Tümü"), @tr("Masaüstü"), @tr("Store"), @tr("Oyunlar"), @tr("Paketler"), @tr("Taşınabilir")]: Rectangle {
                         height: 34px;
                         border-radius: 17px;
-                        background: root.app-filter == fidx ? #2563EB : #171A23;
+                        background: root.app-filter == fidx ? Theme.accent : Theme.surface-2;
                         border-width: 1px;
-                        border-color: root.app-filter == fidx ? #3B82F6 : #252A38;
+                        border-color: root.app-filter == fidx ? Theme.accent : Theme.border;
                         accessible-role: button;
                         accessible-label: f;
                         accessible-checked: root.app-filter == fidx;
@@ -556,7 +618,7 @@ export component AppWindow inherits Window {
                             padding-right: 12px;
                             Text {
                                 text: f;
-                                color: root.app-filter == fidx ? #FFFFFF : #CBD5E1;
+                                color: root.app-filter == fidx ? #FFFFFF : Theme.soft;
                                 font-size: 12px;
                                 vertical-alignment: center;
                             }
@@ -564,21 +626,93 @@ export component AppWindow inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
+
+                if root.active-tab == 1: HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 8px;
+                        background: Theme.surface-2;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                text: root.selected-count + @tr(" seçili");
+                                color: Theme.soft;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Button {
+                        height: 32px;
+                        text: @tr("Tümünü seç");
+                        clicked => { root.select-all(true); }
+                    }
+                    Button {
+                        height: 32px;
+                        text: @tr("Seçimi temizle");
+                        enabled: root.selected-count > 0;
+                        clicked => { root.select-all(false); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        height: 32px;
+                        text: @tr("Seçilenleri kaldır");
+                        enabled: root.selected-count > 0;
+                        clicked => {
+                            root.confirm-id = "";
+                            root.confirm-action = "batch-remove";
+                            root.confirm-title = @tr("Seçilenleri Kaldır");
+                            root.confirm-message = @tr("{} uygulama kaldırılacak. Devam edilsin mi?", root.selected-count);
+                            root.confirm-open = true;
+                        }
+                    }
+                }
+            }
+
+            // Live monitor status bar.
+            if root.active-tab == 3: HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 5px;
+                    background: root.watch-active ? Theme.success : Theme.muted;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: root.watch-active ? @tr("Canlı izleme açık") : @tr("Canlı izleme kapalı");
+                    color: root.watch-active ? Theme.success-text : Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.watch-count + @tr(" değişiklik");
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button { height: 30px; text: @tr("Yenile"); clicked => { root.watch-poll(); } }
+                Button { height: 30px; text: @tr("Canlı izlemeyi temizle"); clicked => { root.clear-watch(); } }
             }
 
             // Elevation banner
             if !root.is-elevated && root.active-tab != 11 && root.active-tab != 12: Rectangle {
                 height: 38px;
                 border-radius: 8px;
-                background: #2C2314;
+                background: Theme.warn-bg;
                 border-width: 1px;
-                border-color: #57411D;
+                border-color: Theme.warn-border;
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 14px;
                     Text {
-                        text: "Windows özellikleri, hizmetler ve HKLM kayıtları için yönetici izni gerekir.";
-                        color: #FCD34D;
+                        text: @tr("Windows özellikleri, hizmetler ve HKLM kayıtları için yönetici izni gerekir.");
+                        color: Theme.warn-text;
                         font-size: 12px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -588,8 +722,8 @@ export component AppWindow inherits Window {
                         width: 180px;
                         clicked => { root.relaunch-elevated(); }
                         Text {
-                            text: "Yönetici olarak yeniden başlat";
-                            color: #FDE68A;
+                            text: @tr("Yönetici olarak yeniden başlat");
+                            color: Theme.warn-text-strong;
                             font-size: 12px;
                             font-weight: 600;
                             vertical-alignment: center;
@@ -600,8 +734,8 @@ export component AppWindow inherits Window {
             }
 
             if root.active-tab == 0: Text {
-                text: "Son İşlemler";
-                color: #F8FAFC;
+                text: @tr("Son İşlemler");
+                color: Theme.text;
                 font-size: 14px;
                 font-weight: 600;
             }
@@ -615,20 +749,20 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Güvenlik ve Karantina"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: @tr("Güvenlik ve Karantina"); color: Theme.text; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Karantina saklama süresi"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Eski karantina oturumlarının otomatik silineceği gün sayısı."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Karantina saklama süresi"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Eski karantina oturumlarının otomatik silineceği gün sayısı."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Button {
                                 text: "-";
@@ -641,8 +775,8 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Text {
-                                text: root.cfg-quarantine-days + " gün";
-                                color: #F8FAFC;
+                                text: root.cfg-quarantine-days + @tr(" gün");
+                                color: Theme.text;
                                 font-size: 13px;
                                 width: 56px;
                                 horizontal-alignment: center;
@@ -662,11 +796,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Sistem geri yükleme noktası"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Kaldırma işlemi öncesinde otomatik geri yükleme noktası oluşturur."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Sistem geri yükleme noktası"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Kaldırma işlemi öncesinde otomatik geri yükleme noktası oluşturur."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Sistem geri yükleme noktası";
+                                accessible-label: @tr("Sistem geri yükleme noktası");
                                 checked: root.cfg-restore-point;
                                 toggled => {
                                     root.cfg-restore-point = self.checked;
@@ -679,11 +813,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Kalıntıları karantinaya al"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Doğrudan silmek yerine geri yüklenebilir yedek oluşturur."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Kalıntıları karantinaya al"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Doğrudan silmek yerine geri yüklenebilir yedek oluşturur."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Kalıntıları karantinaya al";
+                                accessible-label: @tr("Kalıntıları karantinaya al");
                                 checked: root.cfg-quarantine-leftovers;
                                 toggled => {
                                     root.cfg-quarantine-leftovers = self.checked;
@@ -696,23 +830,23 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Kaldırma ve Tarama"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: @tr("Kaldırma ve Tarama"); color: Theme.text; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Kaldırma sonrası otomatik kalıntı tara"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Program kaldırıldıktan hemen sonra artık dosya ve kayıtları tarar."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Kaldırma sonrası otomatik kalıntı tara"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Program kaldırıldıktan hemen sonra artık dosya ve kayıtları tarar."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Kaldırma sonrası otomatik kalıntı tara";
+                                accessible-label: @tr("Kaldırma sonrası otomatik kalıntı tara");
                                 checked: root.cfg-auto-scan-leftovers;
                                 toggled => { root.cfg-auto-scan-leftovers = self.checked; root.persist-settings(); }
                             }
@@ -722,11 +856,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Derin kayıt defteri taraması"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "HKLM ve HKCU altında daha kapsamlı kalıntı araması yapar."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Derin kayıt defteri taraması"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("HKLM ve HKCU altında daha kapsamlı kalıntı araması yapar."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Derin kayıt defteri taraması";
+                                accessible-label: @tr("Derin kayıt defteri taraması");
                                 checked: root.cfg-deep-registry-scan;
                                 toggled => { root.cfg-deep-registry-scan = self.checked; root.persist-settings(); }
                             }
@@ -736,11 +870,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Silme öncesi onay iste"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Kalıcı silme ve kaldırma işlemlerinden önce onay penceresi gösterir."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Silme öncesi onay iste"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Kalıcı silme ve kaldırma işlemlerinden önce onay penceresi gösterir."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Silme öncesi onay iste";
+                                accessible-label: @tr("Silme öncesi onay iste");
                                 checked: root.cfg-confirm-before-delete;
                                 toggled => { root.cfg-confirm-before-delete = self.checked; root.persist-settings(); }
                             }
@@ -750,11 +884,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Çalışan uygulamaları otomatik kapat"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Kaldırma sırasında açık olan hedef uygulama işlemlerini sonlandırır."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Çalışan uygulamaları otomatik kapat"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Kaldırma sırasında açık olan hedef uygulama işlemlerini sonlandırır."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Çalışan uygulamaları otomatik kapat";
+                                accessible-label: @tr("Çalışan uygulamaları otomatik kapat");
                                 checked: root.cfg-close-running-apps;
                                 toggled => { root.cfg-close-running-apps = self.checked; root.persist-settings(); }
                             }
@@ -764,23 +898,23 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Görünüm ve Davranış"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: @tr("Görünüm ve Davranış"); color: Theme.text; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Sistem uygulamalarını göster"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Windows bileşenlerini ve sistem paketlerini listede görünür kılar."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Sistem uygulamalarını göster"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Windows bileşenlerini ve sistem paketlerini listede görünür kılar."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Sistem uygulamalarını göster";
+                                accessible-label: @tr("Sistem uygulamalarını göster");
                                 checked: root.cfg-show-system-apps;
                                 toggled => { root.cfg-show-system-apps = self.checked; root.persist-settings(); }
                             }
@@ -790,11 +924,11 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Sıkışık liste görünümü"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Satır yüksekliğini azaltarak tek ekranda daha fazla öğe gösterir."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Sıkışık liste görünümü"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Satır yüksekliğini azaltarak tek ekranda daha fazla öğe gösterir."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Sıkışık liste görünümü";
+                                accessible-label: @tr("Sıkışık liste görünümü");
                                 checked: root.cfg-compact-list;
                                 toggled => { root.cfg-compact-list = self.checked; root.persist-settings(); }
                             }
@@ -804,13 +938,27 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Otomatik yenile"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Anasayfa ve Uygulamalar 90 saniyede bir yenilenir."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Otomatik yenile"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Anasayfa ve Uygulamalar 90 saniyede bir yenilenir."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Switch {
-                                accessible-label: "Otomatik yenile";
+                                accessible-label: @tr("Otomatik yenile");
                                 checked: root.cfg-auto-refresh;
                                 toggled => { root.cfg-auto-refresh = self.checked; root.persist-settings(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: @tr("Gerçek zamanlı kurulum izleme"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Silgi açıkken yeni kurulan ve kaldırılan uygulamaları canlı olarak izler."); color: Theme.muted; font-size: 11.5px; }
+                            }
+                            Switch {
+                                accessible-label: @tr("Gerçek zamanlı kurulum izleme");
+                                checked: root.cfg-real-time-monitor;
+                                toggled => { root.cfg-real-time-monitor = self.checked; root.persist-settings(); }
                             }
                         }
                     }
@@ -818,34 +966,165 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Yönetici Yetkisi"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: @tr("Dil ve Tema"); color: Theme.text; font-size: 15px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: @tr("Dil"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Arayüz dili anında değişir."); color: Theme.muted; font-size: 11.5px; }
+                            }
+                            for lang in [{ code: "tr", label: @tr("Türkçe") }, { code: "en", label: @tr("English") }]: Rectangle {
+                                height: 32px;
+                                border-radius: 16px;
+                                background: root.cfg-language == lang.code ? Theme.accent : Theme.surface-2;
+                                border-width: 1px;
+                                border-color: root.cfg-language == lang.code ? Theme.accent : Theme.border;
+                                accessible-role: button;
+                                accessible-label: lang.label;
+                                TouchArea {
+                                    clicked => { root.cfg-language = lang.code; root.persist-settings(); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: lang.label;
+                                        color: root.cfg-language == lang.code ? #FFFFFF : Theme.soft;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: @tr("Tema"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Sistem temasını izleyin veya açık/koyu modu seçin."); color: Theme.muted; font-size: 11.5px; }
+                            }
+                            for mode in [{ code: "system", label: @tr("Sistem") }, { code: "light", label: @tr("Açık") }, { code: "dark", label: @tr("Koyu") }]: Rectangle {
+                                height: 32px;
+                                border-radius: 16px;
+                                background: root.cfg-theme == mode.code ? Theme.accent : Theme.surface-2;
+                                border-width: 1px;
+                                border-color: root.cfg-theme == mode.code ? Theme.accent : Theme.border;
+                                accessible-role: button;
+                                accessible-label: mode.label;
+                                TouchArea {
+                                    clicked => { root.cfg-theme = mode.code; root.persist-settings(); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: mode.label;
+                                        color: root.cfg-theme == mode.code ? #FFFFFF : Theme.soft;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            Text { text: @tr("Güncellemeler"); color: Theme.text; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+                            Text { text: "v" + root.app-version; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: @tr("Otomatik güncelleme denetimi"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Açılışta yeni sürüm olup olmadığını denetler; indirme sizin onayınızla başlar."); color: Theme.muted; font-size: 11.5px; }
+                            }
+                            Switch {
+                                accessible-label: @tr("Otomatik güncelleme denetimi");
+                                checked: root.cfg-auto-update;
+                                toggled => { root.cfg-auto-update = self.checked; root.persist-settings(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                text: root.is-updating ? @tr("Güncelleme indiriliyor...") : @tr("Güncellemeleri denetle");
+                                enabled: !root.is-updating;
+                                clicked => { root.check-updates(); }
+                            }
+                            if root.update-available: Button {
+                                text: @tr("Şimdi güncelle");
+                                enabled: !root.is-updating;
+                                clicked => { root.install-update(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.update-version != "": Text {
+                                text: @tr("Yeni sürüm: v") + root.update-version;
+                                color: Theme.success-text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.update-status != "": Text {
+                            text: root.update-status;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Text { text: @tr("Yönetici Yetkisi"); color: Theme.text; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: root.is-admin ? "Yönetici olarak çalışıyor" : "Standart kullanıcı yetkisi";
-                                    color: root.is-admin ? #4ADE80 : #FBBF24;
+                                    text: root.is-admin ? @tr("Yönetici olarak çalışıyor") : @tr("Standart kullanıcı yetkisi");
+                                    color: root.is-admin ? Theme.success-text : Theme.warn-text;
                                     font-size: 13px;
                                     font-weight: 600;
                                 }
                                 Text {
                                     text: root.is-admin
-                                        ? "Tüm sistem programları, hizmetler ve kayıt defteri anahtarları tam yetkiyle yönetilebilir."
-                                        : "Bazı sistem programlarını kaldırmak için yönetici yetkisi gerekebilir.";
-                                    color: #94A3B8;
+                                        ? @tr("Tüm sistem programları, hizmetler ve kayıt defteri anahtarları tam yetkiyle yönetilebilir.")
+                                        : @tr("Bazı sistem programlarını kaldırmak için yönetici yetkisi gerekebilir.");
+                                    color: Theme.muted;
                                     font-size: 11.5px;
                                 }
                             }
                             if !root.is-admin: Button {
-                                text: "Yönetici Olarak Başlat";
+                                text: @tr("Yönetici Olarak Başlat");
                                 clicked => { root.relaunch-elevated(); }
                             }
                         }
@@ -854,34 +1133,34 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 14px;
-                        Text { text: "Bakım ve Veri"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
+                        Text { text: @tr("Bakım ve Veri"); color: Theme.text; font-size: 15px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Önbellek ve geçmiş"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Tarama önbelleğini veya işlem geçmişini temizleyin."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Önbellek ve geçmiş"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Tarama önbelleğini veya işlem geçmişini temizleyin."); color: Theme.muted; font-size: 11.5px; }
                             }
-                            Button { text: "Önbelleği Temizle"; clicked => { root.clear-cache-clicked(); } }
-                            Button { text: "Geçmişi Temizle"; clicked => { root.ask-remove("", "Tüm işlem geçmişi kalıcı olarak silinecek.", "clear-history", "Geçmişi Temizle"); } }
+                            Button { text: @tr("Önbelleği Temizle"); clicked => { root.clear-cache-clicked(); } }
+                            Button { text: @tr("Geçmişi Temizle"); clicked => { root.ask-remove("", @tr("Tüm işlem geçmişi kalıcı olarak silinecek."), "clear-history", @tr("Geçmişi Temizle")); } }
                         }
 
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Varsayılan ayarlar"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Tüm ayarları önerilen başlangıç değerlerine döndürür."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: @tr("Varsayılan ayarlar"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: @tr("Tüm ayarları önerilen başlangıç değerlerine döndürür."); color: Theme.muted; font-size: 11.5px; }
                             }
                             Button {
-                                text: "Varsayılanlara Sıfırla";
+                                text: @tr("Varsayılanlara Sıfırla");
                                 clicked => {
                                     root.cfg-quarantine-days = 30;
                                     root.cfg-restore-point = true;
@@ -894,6 +1173,9 @@ export component AppWindow inherits Window {
                                     root.cfg-show-system-apps = false;
                                     root.cfg-compact-list = false;
                                     root.cfg-auto-refresh = true;
+                                    root.cfg-theme = "system";
+                                    root.cfg-auto-update = true;
+                                    root.cfg-real-time-monitor = true;
                                     root.persist-settings();
                                 }
                             }
@@ -912,9 +1194,9 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 20px;
                         spacing: 12px;
@@ -931,17 +1213,17 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
-                                    Text { text: "Silgi"; color: #F8FAFC; font-size: 19px; font-weight: 700; }
+                                    Text { text: @tr("Silgi"); color: Theme.text; font-size: 19px; font-weight: 700; }
                                     Rectangle {
                                         border-radius: 6px;
-                                        background: #1E293B;
+                                        background: Theme.surface-3;
                                         border-width: 1px;
-                                        border-color: #334155;
+                                        border-color: Theme.border-strong;
                                         min-width: 56px;
                                         height: 22px;
                                         Text {
                                             text: "v" + root.app-version;
-                                            color: #93C5FD;
+                                            color: Theme.accent-soft;
                                             font-size: 11px;
                                             font-weight: 600;
                                             horizontal-alignment: center;
@@ -949,12 +1231,12 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                Text { text: "Windows uygulama temizleyici • Saf Masaüstü (Slint)"; color: #94A3B8; font-size: 12.5px; }
+                                Text { text: @tr("Windows uygulama temizleyici • Saf Masaüstü (Slint)"); color: Theme.muted; font-size: 12.5px; }
                             }
                         }
                         Text {
-                            text: "Silgi; kurulu programları, artık dosya ve kayıt defteri kalıntılarını, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek merkezden güvenle yönetmek için geliştirilmiştir.";
-                            color: #CBD5E1;
+                            text: @tr("Silgi; kurulu programları, artık dosya ve kayıt defteri kalıntılarını, başlangıç öğelerini, tarayıcı uzantılarını ve paket yöneticilerini tek merkezden güvenle yönetmek için geliştirilmiştir.");
+                            color: Theme.soft;
                             font-size: 12.5px;
                             wrap: word-wrap;
                         }
@@ -963,28 +1245,30 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 10px;
-                        Text { text: "Öne Çıkan Özellikler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        Text { text: @tr("Öne Çıkan Özellikler"); color: Theme.text; font-size: 14px; font-weight: 600; }
                         HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 6px;
-                                Text { text: "• Akıllı Kaldırma ve Kalıntı Taraması"; color: #CBD5E1; font-size: 12px; }
-                                Text { text: "• Başlangıç Öğeleri ve Tarayıcı Uzantıları"; color: #CBD5E1; font-size: 12px; }
-                                Text { text: "• Winget, Scoop ve Chocolatey Desteği"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: @tr("• Akıllı Kaldırma ve Kalıntı Taraması"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• Başlangıç Öğeleri ve Tarayıcı Uzantıları"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• Winget, Scoop ve Chocolatey Desteği"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• Toplu Kaldırma ve Otomatik Güncelleme"); color: Theme.soft; font-size: 12px; }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 6px;
-                                Text { text: "• Güvenli Karantina ve Geri Yükleme"; color: #CBD5E1; font-size: 12px; }
-                                Text { text: "• Gerçek Zamanlı Kurulum İzleyici"; color: #CBD5E1; font-size: 12px; }
-                                Text { text: "• %100 Yerel Çalışma (Telemetri Yok)"; color: #CBD5E1; font-size: 12px; }
+                                Text { text: @tr("• Güvenli Karantina ve Geri Yükleme"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• Gerçek Zamanlı Kurulum İzleyici"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• Türkçe / İngilizce Arayüz ve Açık/Koyu Tema"); color: Theme.soft; font-size: 12px; }
+                                Text { text: @tr("• %100 Yerel Çalışma (Telemetri Yok)"); color: Theme.soft; font-size: 12px; }
                             }
                         }
                     }
@@ -992,30 +1276,30 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 8px;
-                        Text { text: "Teknik Bilgiler"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
-                        HorizontalLayout { Text { text: "Sürüm"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "0.1.0"; color: #F8FAFC; font-size: 12.5px; } }
-                        HorizontalLayout { Text { text: "Arayüz"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Slint (Native Rust)"; color: #F8FAFC; font-size: 12.5px; } }
-                        HorizontalLayout { Text { text: "Platform"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Windows (x64)"; color: #F8FAFC; font-size: 12.5px; } }
-                        HorizontalLayout { Text { text: "Desteklenen Kaynaklar"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Registry, Store, Steam, Winget, Scoop, Chocolatey"; color: #F8FAFC; font-size: 12.5px; } }
-                        HorizontalLayout { Text { text: "Lisans"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "MIT"; color: #F8FAFC; font-size: 12.5px; } }
+                        Text { text: @tr("Teknik Bilgiler"); color: Theme.text; font-size: 14px; font-weight: 600; }
+                        HorizontalLayout { Text { text: @tr("Sürüm"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.app-version; color: Theme.text; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: @tr("Arayüz"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: @tr("Slint (Native Rust)"); color: Theme.text; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: @tr("Platform"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: "Windows (" + root.app-arch + ")"; color: Theme.text; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: @tr("Desteklenen Kaynaklar"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: @tr("Registry, Store, Steam, Winget, Scoop, Chocolatey"); color: Theme.text; font-size: 12.5px; } }
+                        HorizontalLayout { Text { text: @tr("Lisans"); color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; } Text { text: @tr("MIT"); color: Theme.text; font-size: 12.5px; } }
                     }
                 }
 
                 Rectangle {
                     border-radius: 12px;
-                    background: #161922;
+                    background: Theme.surface;
                     border-width: 1px;
-                    border-color: #252A38;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 12px;
-                        Text { text: "Geliştirici & Sosyal Medya"; color: #F8FAFC; font-size: 14px; font-weight: 600; }
+                        Text { text: @tr("Geliştirici & Sosyal Medya"); color: Theme.text; font-size: 14px; font-weight: 600; }
 
                         HorizontalLayout {
                             spacing: 12px;
@@ -1062,13 +1346,13 @@ export component AppWindow inherits Window {
                                         alignment: center;
                                         spacing: 1px;
                                         horizontal-stretch: 1;
-                                        Text { text: "Instagram"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                        Text { text: "@ferit22901"; color: #F472B6; font-size: 11.5px; }
+                                        Text { text: @tr("Instagram"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                        Text { text: @tr("@ferit22901"); color: #F472B6; font-size: 11.5px; }
                                     }
 
                                     Text {
                                         text: "↗";
-                                        color: #94A3B8;
+                                        color: Theme.muted;
                                         font-size: 14px;
                                         vertical-alignment: center;
                                     }
@@ -1082,7 +1366,7 @@ export component AppWindow inherits Window {
                                 border-radius: 10px;
                                 background: gh-touch.has-hover ? #1F2937 : #161B22;
                                 border-width: 1px;
-                                border-color: gh-touch.has-hover ? #60A5FA : #30363D;
+                                border-color: gh-touch.has-hover ? Theme.accent : #30363D;
                                 animate background { duration: 150ms; }
                                 animate border-color { duration: 150ms; }
 
@@ -1119,13 +1403,13 @@ export component AppWindow inherits Window {
                                         alignment: center;
                                         spacing: 1px;
                                         horizontal-stretch: 1;
-                                        Text { text: "GitHub"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                        Text { text: "Memati8383"; color: #93C5FD; font-size: 11.5px; }
+                                        Text { text: @tr("GitHub"); color: Theme.text; font-size: 13px; font-weight: 600; }
+                                        Text { text: @tr("Memati8383"); color: Theme.accent-soft; font-size: 11.5px; }
                                     }
 
                                     Text {
                                         text: "↗";
-                                        color: #94A3B8;
+                                        color: Theme.muted;
                                         font-size: 14px;
                                         vertical-alignment: center;
                                     }
@@ -1148,9 +1432,9 @@ export component AppWindow inherits Window {
                     for _ in [0, 1, 2, 3, 4, 5]: Rectangle {
                         height: 60px;
                         border-radius: 10px;
-                        background: #161922;
+                        background: Theme.surface;
                         border-width: 1px;
-                        border-color: #252A38;
+                        border-color: Theme.border;
                         HorizontalLayout {
                             padding-left: 14px;
                             padding-right: 14px;
@@ -1163,13 +1447,13 @@ export component AppWindow inherits Window {
                                     height: 12px;
                                     width: 220px;
                                     border-radius: 6px;
-                                    background: #232836;
+                                    background: Theme.rail;
                                 }
                                 Rectangle {
                                     height: 9px;
                                     width: 340px;
                                     border-radius: 4px;
-                                    background: #1D2230;
+                                    background: Theme.hover;
                                 }
                             }
                             Rectangle {
@@ -1177,29 +1461,29 @@ export component AppWindow inherits Window {
                                 width: 96px;
                                 y: (parent.height - self.height) / 2;
                                 border-radius: 6px;
-                                background: #1E2433;
+                                background: Theme.surface-3;
                             }
                             Rectangle {
                                 height: 28px;
                                 width: 72px;
                                 y: (parent.height - self.height) / 2;
                                 border-radius: 6px;
-                                background: #232836;
+                                background: Theme.rail;
                             }
                         }
                     }
                 }
 
                 if root.rows.length == 0 && !root.is-loading: Rectangle {
-                    background: #151821;
+                    background: Theme.surface-2;
                     border-radius: 12px;
                     border-width: 1px;
-                    border-color: #232836;
+                    border-color: Theme.rail;
                     VerticalLayout {
                         alignment: center;
                         Text {
-                            text: root.active-tab == 0 ? "Henüz kaldırma geçmişi yok." : "Kayıt bulunamadı.";
-                            color: #94A3B8;
+                            text: root.active-tab == 0 ? @tr("Henüz kaldırma geçmişi yok.") : @tr("Kayıt bulunamadı.");
+                            color: Theme.muted;
                             font-size: 14px;
                             horizontal-alignment: center;
                         }
@@ -1215,15 +1499,39 @@ export component AppWindow inherits Window {
                             height: root.cfg-compact-list ? 42px : 60px;
                             width: 100%;
                             border-radius: 10px;
-                            background: row-ta.has-hover ? #1D2230 : #161922;
+                            background: row-ta.has-hover ? Theme.hover : Theme.surface;
                             border-width: 1px;
-                            border-color: #252A38;
+                            border-color: Theme.border;
                             row-ta := TouchArea {}
 
                             HorizontalLayout {
                                 padding-left: 14px;
                                 padding-right: 14px;
                                 spacing: 12px;
+
+                                if row.selectable: Rectangle {
+                                    width: 18px;
+                                    height: 18px;
+                                    border-radius: 5px;
+                                    background: row.selected ? Theme.accent : transparent;
+                                    border-width: 1px;
+                                    border-color: row.selected ? Theme.accent : Theme.chip-border;
+                                    y: (parent.height - self.height) / 2;
+                                    accessible-role: checkbox;
+                                    accessible-checked: row.selected;
+                                    accessible-label: row.title;
+                                    Text {
+                                        text: row.selected ? "✓" : "";
+                                        color: Theme.on-accent;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        clicked => { root.toggle-select(row.id); }
+                                    }
+                                }
 
                                 VerticalLayout {
                                     horizontal-stretch: 1;
@@ -1234,7 +1542,7 @@ export component AppWindow inherits Window {
                                         spacing: 8px;
                                         Text {
                                             text: row.title;
-                                            color: #F8FAFC;
+                                            color: Theme.text;
                                             font-size: 13.5px;
                                             font-weight: 600;
                                             overflow: elide;
@@ -1242,13 +1550,13 @@ export component AppWindow inherits Window {
                                         if row.is-protected: Rectangle {
                                             height: 18px;
                                             border-radius: 4px;
-                                            background: #272E3F;
+                                            background: Theme.chip-border;
                                             HorizontalLayout {
                                                 padding-left: 6px;
                                                 padding-right: 6px;
                                                 Text {
-                                                    text: "Korumalı";
-                                                    color: #CBD5E1;
+                                                    text: @tr("Korumalı");
+                                                    color: Theme.soft;
                                                     font-size: 10px;
                                                     vertical-alignment: center;
                                                 }
@@ -1257,7 +1565,7 @@ export component AppWindow inherits Window {
                                     }
                                     Text {
                                         text: row.subtitle;
-                                        color: #94A3B8;
+                                        color: Theme.muted;
                                         font-size: 11.5px;
                                         overflow: elide;
                                     }
@@ -1268,15 +1576,15 @@ export component AppWindow inherits Window {
                                     min-width: 84px;
                                     max-width: 160px;
                                     border-radius: 6px;
-                                    background: #1E2433;
+                                    background: Theme.surface-3;
                                     border-width: 1px;
-                                    border-color: #2E364A;
+                                    border-color: Theme.border-strong;
                                     HorizontalLayout {
                                         padding-left: 8px;
                                         padding-right: 8px;
                                         Text {
                                             text: row.badge;
-                                            color: #CBD5E1;
+                                            color: Theme.soft;
                                             font-size: 11px;
                                             vertical-alignment: center;
                                             horizontal-alignment: center;
@@ -1287,7 +1595,7 @@ export component AppWindow inherits Window {
 
                                 if row.size-text != "": Text {
                                     text: row.size-text;
-                                    color: #CBD5E1;
+                                    color: Theme.soft;
                                     font-size: 12px;
                                     width: 72px;
                                     horizontal-alignment: right;
@@ -1296,7 +1604,7 @@ export component AppWindow inherits Window {
 
                                 if row.date-text != "": Text {
                                     text: row.date-text;
-                                    color: #94A3B8;
+                                    color: Theme.muted;
                                     font-size: 12px;
                                     width: 108px;
                                     horizontal-alignment: right;
@@ -1311,19 +1619,19 @@ export component AppWindow inherits Window {
 
                                 if row.has-folder: Button {
                                     height: 30px;
-                                    text: "Klasör";
+                                    text: @tr("Klasör");
                                     clicked => { root.open-folder(row.folder-path); }
                                 }
 
                                 if row.has-remove: Button {
                                     height: 30px;
-                                    text: row.remove-label != "" ? row.remove-label : "Kaldır";
+                                    text: row.remove-label != "" ? row.remove-label : @tr("Kaldır");
                                     clicked => {
                                         root.ask-remove(
                                             row.id,
                                             row.title,
                                             "remove",
-                                            row.remove-label != "" ? row.remove-label : "Kaldır",
+                                            row.remove-label != "" ? row.remove-label : @tr("Kaldır"),
                                         );
                                     }
                                 }
@@ -1336,7 +1644,7 @@ export component AppWindow inherits Window {
             // Status bar
             Text {
                 text: root.status-text;
-                color: root.status-text.starts-with("Hata") ? #F87171 : #94A3B8;
+                color: root.status-text.starts-with("Hata") || root.status-text.starts-with("Error") ? Theme.danger : Theme.muted;
                 font-size: 12px;
                 overflow: elide;
             }
@@ -1349,9 +1657,9 @@ export component AppWindow inherits Window {
     if root.confirm-open: Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #000000B8;
+        background: Theme.overlay;
         accessible-role: groupbox;
-        accessible-label: "Onay gerekli";
+        accessible-label: @tr("Onay gerekli");
 
         // Clicking the dimmed backdrop cancels.
         TouchArea {
@@ -1364,11 +1672,11 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 12px;
-            background: #161922;
+            background: Theme.surface;
             border-width: 1px;
-            border-color: #2E364A;
+            border-color: Theme.border-strong;
             drop-shadow-blur: 24px;
-            drop-shadow-color: #000000AA;
+            drop-shadow-color: Theme.overlay;
 
             // Absorb clicks so a click inside the dialog does not reach the
             // backdrop and close it.
@@ -1379,14 +1687,14 @@ export component AppWindow inherits Window {
                 spacing: 10px;
 
                 Text {
-                    text: "Onay gerekli";
-                    color: #F8FAFC;
+                    text: @tr("Onay gerekli");
+                    color: Theme.text;
                     font-size: 16px;
                     font-weight: 700;
                 }
                 Text {
                     text: root.confirm-message;
-                    color: #CBD5E1;
+                    color: Theme.soft;
                     font-size: 12.5px;
                     wrap: word-wrap;
                 }
@@ -1395,7 +1703,7 @@ export component AppWindow inherits Window {
                     alignment: end;
                     spacing: 8px;
                     Button {
-                        text: "Vazgeç";
+                        text: @tr("Vazgeç");
                         clicked => { root.confirm-open = false; }
                     }
                     Button {
@@ -1404,6 +1712,8 @@ export component AppWindow inherits Window {
                             root.confirm-open = false;
                             if root.confirm-action == "clear-history" {
                                 root.clear-history-clicked();
+                            } else if root.confirm-action == "batch-remove" {
+                                root.batch-remove();
                             } else {
                                 root.remove-row(root.confirm-id);
                             }

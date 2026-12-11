@@ -340,7 +340,7 @@ pub struct PackageEntry {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub language: String,
     pub theme: String,
@@ -379,6 +379,14 @@ pub struct Settings {
     /// Refresh the current inventory view periodically while the app runs.
     #[serde(default)]
     pub auto_refresh: bool,
+    /// Check GitHub Releases for a newer version at startup. Downloading still
+    /// requires an explicit user action.
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+    /// Watch the uninstall registry and common install roots for changes while
+    /// Silgi is open.
+    #[serde(default = "default_true")]
+    pub real_time_monitor: bool,
 }
 
 fn default_true() -> bool {
@@ -407,6 +415,8 @@ impl Default for Settings {
             show_system_apps: false,
             compact_list: false,
             auto_refresh: false,
+            auto_update: true,
+            real_time_monitor: true,
         }
     }
 }
