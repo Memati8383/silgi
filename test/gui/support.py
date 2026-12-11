@@ -53,6 +53,8 @@ DEFAULT_SETTINGS = {
     "showSystemApps": False,
     "compactList": False,
     "autoRefresh": False,
+    "autoUpdate": False,
+    "realTimeMonitor": True,
 }
 
 user32 = ctypes.windll.user32
@@ -133,8 +135,9 @@ def _overlap(rect, window_rect) -> tuple[int, int, int, int] | None:
 class SilgiApp:
     """Small page object around the Silgi main window."""
 
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, env_extra: dict | None = None):
         self.data_dir = Path(data_dir)
+        self.env_extra = env_extra or {}
         self.proc: subprocess.Popen | None = None
         self.app: Application | None = None
         self.win = None
@@ -152,6 +155,7 @@ class SilgiApp:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         env["SILGI_DATA_DIR"] = str(self.data_dir)
+        env.update(self.env_extra)
         self.proc = subprocess.Popen(
             [str(APP_PATH)], cwd=str(ROOT), env=env
         )
@@ -179,13 +183,14 @@ class SilgiApp:
         # The dashboard labels appear immediately; wait until the first
         # inventory load finished (the refresh button leaves its loading
         # state) so navigation clicks are not sent into a still-settling window.
+        # Both languages are accepted because the UI can start in either.
         self.wait_until(
-            lambda: self.has_text("Kurulu uygulama"),
+            lambda: self.has_text("Kurulu uygulama") or self.has_text("Installed apps"),
             timeout=timeout,
             message="dashboard did not render",
         )
         self.wait_until(
-            lambda: self.find("Yenile"),
+            lambda: self.find("Yenile") or self.find("Refresh"),
             timeout=timeout,
             message="initial inventory load did not finish",
         )
@@ -417,30 +422,38 @@ class SilgiApp:
         return buttons[0]
 
     def modal_open(self) -> bool:
-        return self.has_text("Onay gerekli")
+        return self.has_text("Onay gerekli") or self.has_text("Confirmation required")
 
-    def modal_confirm(self):
+    def modal_confirm(self, action: str = "Kaldır"):
         cancel = self.wait_until(
-            lambda: self.find("Vazgeç"),
+            lambda: self.find("Vazgeç") or self.find("Cancel"),
             timeout=15,
             message="confirmation dialog did not open",
         )
         cancel_rect = cancel.rectangle()
         cancel_y = (cancel_rect.top + cancel_rect.bottom) // 2
         candidates = []
-        for elem in self.find_all("Kaldır"):
+        for elem in self.find_all(action):
             rect = elem.rectangle()
             center_y = (rect.top + rect.bottom) // 2
             if abs(center_y - cancel_y) <= 12 and rect.left >= cancel_rect.right:
                 candidates.append(elem)
         if not candidates:
-            pytest.fail("confirmation button not found in dialog")
+            pytest.fail(f"confirmation button {action!r} not found in dialog")
         candidates.sort(key=lambda e: e.rectangle().left)
         return candidates[0]
 
     def open_settings(self) -> None:
-        self.navigate("Ayarlar", "Silgi uygulama tercihleri ve güvenlik ayarları.")
-        self.wait_text("Ayarlar yüklendi.", timeout=30)
+        if self.find("Ayarlar") is not None:
+            self.navigate(
+                "Ayarlar", "Silgi uygulama tercihleri ve güvenlik ayarları."
+            )
+            self.wait_text("Ayarlar yüklendi.", timeout=30)
+        else:
+            self.navigate(
+                "Settings", "Silgi preferences and safety settings."
+            )
+            self.wait_text("Settings loaded.", timeout=30)
 
 
 def wait_for_settings(data_dir: Path, key: str, expected, timeout: float = 20.0):

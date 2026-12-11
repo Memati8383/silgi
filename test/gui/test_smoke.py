@@ -5,7 +5,7 @@ from __future__ import annotations
 PAGES = [
     ("Uygulamalar", "Kurulu programları inceleyin, kaldırın ve geride kalanları temizleyin."),
     ("Kalıntılar", "Önceki kaldırmalardan kalan dosya ve kayıt defteri artıkları."),
-    ("İzleyici", "Kurulum izleme oturumları ve sistem değişiklikleri."),
+    ("İzleyici", "Kurulum izleme oturumları ve canlı sistem değişiklikleri."),
     ("Başlangıç", "Windows açılışında otomatik başlayan programlar ve görevler."),
     ("Windows özellikleri", "İsteğe bağlı Windows bileşenlerini açın veya kapatın."),
     ("Güncellemeler", "Yüklü Windows güvenlik ve sistem güncellemeleri."),
