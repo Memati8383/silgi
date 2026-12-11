@@ -19,9 +19,7 @@ jobs:
           # x64 is the default download; the updater picks the asset whose
           # name contains the architecture of the running binary.
           - target: x86_64-pc-windows-msvc
-            arch: x86_64
           - target: aarch64-pc-windows-msvc
-            arch: aarch64
     permissions:
       contents: write
     env:
@@ -69,8 +67,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           $bin = "src-tauri\target\${{ matrix.target }}\release"
-          Copy-Item "$bin\silgi-slint.exe" "release\silgi-slint-${{ matrix.arch }}-pc-windows-msvc.exe"
-          Copy-Item "$bin\silgi-cli.exe" "release\silgi-cli-${{ matrix.arch }}-pc-windows-msvc.exe"
+          Copy-Item "$bin\silgi-slint.exe" "release\silgi-slint-${{ matrix.target }}.exe"
+          Copy-Item "$bin\silgi-cli.exe" "release\silgi-cli-${{ matrix.target }}.exe"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

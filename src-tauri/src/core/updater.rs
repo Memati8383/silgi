@@ -98,38 +98,30 @@ fn client() -> Result<reqwest::blocking::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-fn desired_arch() -> &'static str {
+/// Architecture spellings used by release assets: the workflow ships
+/// `…-x86_64-pc-windows-msvc.exe`, while hand-made releases often say `x64`,
+/// `amd64`, `arm64` or `aarch64`.
+fn arch_matches(name: &str) -> bool {
     if cfg!(target_arch = "aarch64") {
-        "aarch64"
+        name.contains("aarch64") || name.contains("arm64")
     } else {
-        "x86_64"
+        name.contains("x86_64") || name.contains("x64") || name.contains("amd64")
     }
 }
 
 fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
-    let arch = desired_arch();
-    let is_archive = |name: &str| {
-        let lower = name.to_ascii_lowercase();
-        lower.ends_with(".exe") || lower.ends_with(".zip")
-    };
-    // Prefer an asset that names this architecture, then any Windows asset.
-    assets
-        .iter()
-        .find(|asset| {
-            let lower = asset.name.to_ascii_lowercase();
-            is_archive(&lower) && lower.contains(arch)
-        })
-        .or_else(|| {
-            assets.iter().find(|asset| {
-                let lower = asset.name.to_ascii_lowercase();
-                is_archive(&lower) && (lower.contains("windows") || lower.contains("silgi"))
-            })
-        })
-        .or_else(|| {
-            assets
-                .iter()
-                .find(|asset| is_archive(&asset.name.to_ascii_lowercase()))
-        })
+    // The release also contains the CLI; updating to it would replace the GUI
+    // with a console binary, so only the app itself is ever a candidate.
+    let candidates = assets.iter().filter(|asset| {
+        let lower = asset.name.to_ascii_lowercase();
+        (lower.ends_with(".exe") || lower.ends_with(".zip"))
+            && lower.contains("silgi")
+            && !lower.contains("cli")
+    });
+    candidates
+        .clone()
+        .find(|asset| arch_matches(&asset.name.to_ascii_lowercase()))
+        .or_else(|| candidates.into_iter().next())
 }
 
 /// Query the latest release. `Ok(None)` means the project has no releases yet
@@ -394,13 +386,19 @@ mod tests {
     fn asset_selection_prefers_the_current_architecture() {
         let assets = vec![
             Asset {
-                name: "silgi-x86_64-pc-windows-msvc.zip".into(),
+                name: "silgi-cli-aarch64-pc-windows-msvc.exe".into(),
+                browser_download_url: "cli".into(),
+                size: 1,
+                digest: None,
+            },
+            Asset {
+                name: "silgi-slint-x86_64-pc-windows-msvc.exe".into(),
                 browser_download_url: "x".into(),
                 size: 1,
                 digest: None,
             },
             Asset {
-                name: "silgi-aarch64-pc-windows-msvc.zip".into(),
+                name: "silgi-slint-aarch64-pc-windows-msvc.exe".into(),
                 browser_download_url: "y".into(),
                 size: 1,
                 digest: None,
@@ -414,10 +412,24 @@ mod tests {
         ];
         let picked = pick_asset(&assets).unwrap();
         if cfg!(target_arch = "aarch64") {
-            assert!(picked.name.contains("aarch64"));
+            assert_eq!(picked.name, "silgi-slint-aarch64-pc-windows-msvc.exe");
         } else {
-            assert!(picked.name.contains("x86_64"));
+            assert_eq!(picked.name, "silgi-slint-x86_64-pc-windows-msvc.exe");
         }
+    }
+
+    #[test]
+    fn asset_selection_accepts_short_architecture_names() {
+        let assets = vec![Asset {
+            name: "Silgi-x64.exe".into(),
+            browser_download_url: "x".into(),
+            size: 1,
+            digest: None,
+        }];
+        // On x64 the alias has to match; on ARM64 it is still the only
+        // candidate, so the fallback keeps updates possible.
+        let picked = pick_asset(&assets).expect("single candidate");
+        assert_eq!(picked.name, "Silgi-x64.exe");
     }
 
     #[test]
