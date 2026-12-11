@@ -1,3 +1,4 @@
+use crate::core::leftover_rules;
 use crate::core::models::{AppEntry, Confidence, JunkItem, JunkKind};
 use crate::core::safety;
 use crate::core::util::{dir_size, normalize_for_compare, short_hash};
@@ -149,6 +150,13 @@ fn name_tokens(app: &AppEntry) -> Vec<String> {
             tokens.push(token);
         }
     }
+    // Curated aliases (for example "vscode" for Visual Studio Code) are
+    // allowed to be shorter than four characters; they are matched exactly.
+    for alias in leftover_rules::for_app(app).aliases {
+        if alias.len() >= 3 && !tokens.contains(&alias) {
+            tokens.push(alias);
+        }
+    }
     tokens
 }
 
@@ -253,16 +261,21 @@ fn publisher_patterns(app: &AppEntry) -> Vec<String> {
     if full.len() >= 5 && !patterns.contains(&full) {
         patterns.push(full);
     }
+    for alias in leftover_rules::publisher_aliases(app.publisher.as_deref().unwrap_or("")) {
+        if !patterns.contains(&alias) {
+            patterns.push(alias);
+        }
+    }
     patterns
 }
 
 fn matches_pattern(candidate: &str, patterns: &[String]) -> bool {
     let candidate = compact(candidate);
-    if candidate.len() < 4 {
+    if candidate.len() < 3 {
         return false;
     }
     patterns.iter().any(|pattern| {
-        if pattern.len() < 4 {
+        if pattern.len() < 3 {
             return false;
         }
         candidate == *pattern
@@ -405,6 +418,39 @@ fn scan_registry(scanner: &mut Scanner, deep: bool) {
                     &product_tokens,
                     &publisher_tokens,
                 );
+            }
+        }
+
+        // Curated vendor roots: some products keep their configuration under a
+        // vendor key that does not match the product name. Only children whose
+        // own name matches the product are considered, and publisher-shared
+        // keys are still left alone.
+        if deep {
+            for vendor in leftover_rules::for_app(scanner.app).vendors {
+                if matches_pattern(&vendor, &product_tokens) {
+                    continue;
+                }
+                let Ok(vendor_key) = root.open_subkey(&vendor) else {
+                    continue;
+                };
+                if publisher_shared(scanner, &publisher_tokens) {
+                    continue;
+                }
+                for child in vendor_key.enum_keys().flatten() {
+                    if !matches_pattern(&child, &product_tokens) {
+                        continue;
+                    }
+                    let path = format!("{label}\\{vendor}\\{child}");
+                    scanner.add(
+                        JunkKind::RegKey,
+                        path.clone(),
+                        path,
+                        None,
+                        "known_vendor_product",
+                        Confidence::Medium,
+                        "A product subkey below a known vendor registry root",
+                    );
+                }
             }
         }
     }
@@ -624,6 +670,39 @@ fn scan_prefetch(scanner: &mut Scanner) {
     }
 }
 
+fn scan_known_folders(scanner: &mut Scanner) {
+    let rule = leftover_rules::for_app(scanner.app);
+    if rule.folders.is_empty() {
+        return;
+    }
+    let roots = [
+        crate::core::safety::program_files(),
+        crate::core::safety::program_files_x86(),
+        crate::core::safety::program_data(),
+        crate::core::safety::local_app_data(),
+        crate::core::safety::roaming_app_data(),
+    ];
+    for root in roots.into_iter().flatten() {
+        for hint in &rule.folders {
+            let relative = hint.replace('/', "\\");
+            let path = root.join(&relative);
+            if !path.exists() {
+                continue;
+            }
+            let size = dir_size(&path);
+            scanner.add(
+                JunkKind::Dir,
+                path.to_string_lossy().to_string(),
+                relative.clone(),
+                Some(size),
+                "known_folder",
+                Confidence::High,
+                "A known install or data folder for this product",
+            );
+        }
+    }
+}
+
 fn scan_data_folders(scanner: &mut Scanner) {
     let mut candidates = Vec::new();
     if let Some(pd) = crate::core::safety::program_data() {
@@ -729,6 +808,7 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry], deep_registry: bool
         scan_startup(&mut scanner);
         scan_prefetch(&mut scanner);
         scan_data_folders(&mut scanner);
+        scan_known_folders(&mut scanner);
         scan_appcompat(&mut scanner);
 
         (
@@ -802,10 +882,17 @@ mod tests {
         let patterns = vec!["example".to_string()];
         // Exact match works.
         assert!(matches_pattern("Example", &patterns));
-        // Too little signal: both sides under four characters after compaction.
+        // Too little signal: both sides under three characters after compaction.
         assert!(!matches_pattern("Ex", &patterns));
         // Empty pattern list never matches.
         assert!(!matches_pattern("Example", &[]));
+    }
+
+    #[test]
+    fn short_known_aliases_match_exactly() {
+        // "vlc" is a curated alias and is only three characters long.
+        assert!(matches_pattern("VLC", &["vlc".to_string()]));
+        assert!(!matches_pattern("VLC Media Player", &["vlc".to_string()]));
     }
 
     #[test]

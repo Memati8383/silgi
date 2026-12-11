@@ -1,0 +1,358 @@
+{
+  "products": [
+    {
+      "name": "google chrome",
+      "aliases": ["chrome", "google chrome", "chrome update"],
+      "folders": ["Google\\Chrome", "Google\\Chrome Update", "Google\\Chrome Beta", "Google\\Chrome SxS"],
+      "vendors": ["Google"]
+    },
+    {
+      "name": "microsoft edge",
+      "aliases": ["edge", "msedge", "microsoft edge"],
+      "folders": ["Microsoft\\Edge", "Microsoft\\EdgeUpdate", "Microsoft\\EdgeCore"],
+      "vendors": ["Microsoft"]
+    },
+    {
+      "name": "mozilla firefox",
+      "aliases": ["firefox", "mozilla firefox"],
+      "folders": ["Mozilla Firefox", "Mozilla"],
+      "vendors": ["Mozilla"]
+    },
+    {
+      "name": "mozilla thunderbird",
+      "aliases": ["thunderbird"],
+      "folders": ["Mozilla Thunderbird"],
+      "vendors": ["Mozilla"]
+    },
+    {
+      "name": "visual studio code",
+      "aliases": ["vscode", "visual studio code", "code"],
+      "folders": ["Microsoft VS Code", "Code"],
+      "vendors": ["Microsoft"]
+    },
+    {
+      "name": "discord",
+      "aliases": ["discord"],
+      "folders": ["Discord"],
+      "vendors": ["Discord"]
+    },
+    {
+      "name": "spotify",
+      "aliases": ["spotify"],
+      "folders": ["Spotify"],
+      "vendors": ["Spotify"]
+    },
+    {
+      "name": "7-zip",
+      "aliases": ["7zip", "7-zip"],
+      "folders": ["7-Zip"],
+      "vendors": ["7-Zip"]
+    },
+    {
+      "name": "winrar",
+      "aliases": ["winrar"],
+      "folders": ["WinRAR"],
+      "vendors": ["WinRAR"]
+    },
+    {
+      "name": "notepad++",
+      "aliases": ["notepad", "notepad plus plus"],
+      "folders": ["Notepad++"],
+      "vendors": ["Notepad++"]
+    },
+    {
+      "name": "vlc media player",
+      "aliases": ["vlc"],
+      "folders": ["VideoLAN", "VLC"],
+      "vendors": ["VideoLAN"]
+    },
+    {
+      "name": "obs studio",
+      "aliases": ["obs", "obs studio"],
+      "folders": ["obs-studio", "OBS Studio"],
+      "vendors": ["OBS Project", "OBS Studio"]
+    },
+    {
+      "name": "steam",
+      "aliases": ["steam"],
+      "folders": ["Steam"],
+      "vendors": ["Valve", "Steam"]
+    },
+    {
+      "name": "epic games launcher",
+      "aliases": ["epic games", "epic"],
+      "folders": ["Epic Games"],
+      "vendors": ["Epic Games"]
+    },
+    {
+      "name": "battle.net",
+      "aliases": ["battlenet", "battle.net"],
+      "folders": ["Battle.net"],
+      "vendors": ["Blizzard", "Blizzard Entertainment"]
+    },
+    {
+      "name": "riot client",
+      "aliases": ["riot", "riot client"],
+      "folders": ["Riot Games"],
+      "vendors": ["Riot Games"]
+    },
+    {
+      "name": "gog galaxy",
+      "aliases": ["gog", "gog galaxy"],
+      "folders": ["GOG Galaxy"],
+      "vendors": ["GOG"]
+    },
+    {
+      "name": "ea app",
+      "aliases": ["origin", "ea desktop", "ea app"],
+      "folders": ["Electronic Arts", "EA Games"],
+      "vendors": ["Electronic Arts"]
+    },
+    {
+      "name": "zoom",
+      "aliases": ["zoom"],
+      "folders": ["Zoom"],
+      "vendors": ["Zoom"]
+    },
+    {
+      "name": "slack",
+      "aliases": ["slack"],
+      "folders": ["Slack"],
+      "vendors": ["Slack"]
+    },
+    {
+      "name": "whatsapp",
+      "aliases": ["whatsapp"],
+      "folders": ["WhatsApp"],
+      "vendors": ["WhatsApp"]
+    },
+    {
+      "name": "telegram desktop",
+      "aliases": ["telegram"],
+      "folders": ["Telegram Desktop", "Telegram"],
+      "vendors": ["Telegram", "Telegram FZ-LLC"]
+    },
+    {
+      "name": "brave",
+      "aliases": ["brave", "brave browser"],
+      "folders": ["BraveSoftware", "Brave-Browser"],
+      "vendors": ["BraveSoftware", "Brave"]
+    },
+    {
+      "name": "opera",
+      "aliases": ["opera"],
+      "folders": ["Opera Software", "Opera"],
+      "vendors": ["Opera Software"]
+    },
+    {
+      "name": "docker desktop",
+      "aliases": ["docker", "docker desktop"],
+      "folders": ["Docker", "Docker Desktop"],
+      "vendors": ["Docker"]
+    },
+    {
+      "name": "jetbrains",
+      "aliases": ["jetbrains", "intellij", "pycharm", "webstorm", "clion", "goland", "rider"],
+      "folders": ["JetBrains"],
+      "vendors": ["JetBrains"]
+    },
+    {
+      "name": "python",
+      "aliases": ["python", "python3", "py"],
+      "folders": ["Python", "Python312", "Python311", "Python310", "Python39"],
+      "vendors": ["Python Software Foundation", "Python"]
+    },
+    {
+      "name": "node.js",
+      "aliases": ["nodejs", "node"],
+      "folders": ["nodejs", "Node.js"],
+      "vendors": ["Node.js", "Nodejs"]
+    },
+    {
+      "name": "java",
+      "aliases": ["java", "jre", "jdk", "openjdk"],
+      "folders": ["Java", "Oracle\\Java", "Eclipse Adoptium", "AdoptOpenJDK"],
+      "vendors": ["Java", "Oracle", "Eclipse Adoptium"]
+    },
+    {
+      "name": "git",
+      "aliases": ["git", "git for windows"],
+      "folders": ["Git"],
+      "vendors": ["Git"]
+    },
+    {
+      "name": "microsoft powertoys",
+      "aliases": ["powertoys"],
+      "folders": ["PowerToys"],
+      "vendors": ["Microsoft"]
+    },
+    {
+      "name": "microsoft office",
+      "aliases": ["office", "winword", "excel", "powerpoint", "outlook"],
+      "folders": ["Microsoft Office", "Microsoft Office 15", "Microsoft Office 16", "Microsoft OfficePLUS"],
+      "vendors": ["Microsoft"]
+    },
+    {
+      "name": "microsoft onedrive",
+      "aliases": ["onedrive"],
+      "folders": ["Microsoft OneDrive", "OneDrive"],
+      "vendors": ["Microsoft"]
+    },
+    {
+      "name": "adobe creative cloud",
+      "aliases": ["creative cloud", "adobe", "acrobat", "photoshop", "illustrator"],
+      "folders": ["Adobe", "Adobe Creative Cloud", "Adobe Acrobat"],
+      "vendors": ["Adobe"]
+    },
+    {
+      "name": "dropbox",
+      "aliases": ["dropbox"],
+      "folders": ["Dropbox"],
+      "vendors": ["Dropbox"]
+    },
+    {
+      "name": "evernote",
+      "aliases": ["evernote"],
+      "folders": ["Evernote"],
+      "vendors": ["Evernote"]
+    },
+    {
+      "name": "teamviewer",
+      "aliases": ["teamviewer"],
+      "folders": ["TeamViewer"],
+      "vendors": ["TeamViewer"]
+    },
+    {
+      "name": "anydesk",
+      "aliases": ["anydesk"],
+      "folders": ["AnyDesk"],
+      "vendors": ["AnyDesk"]
+    },
+    {
+      "name": "utorrent",
+      "aliases": ["utorrent"],
+      "folders": ["uTorrent", "BitTorrent"],
+      "vendors": ["BitTorrent"]
+    },
+    {
+      "name": "qbittorrent",
+      "aliases": ["qbittorrent"],
+      "folders": ["qBittorrent"],
+      "vendors": ["qBittorrent"]
+    },
+    {
+      "name": "gimp",
+      "aliases": ["gimp"],
+      "folders": ["GIMP"],
+      "vendors": ["GIMP"]
+    },
+    {
+      "name": "blender",
+      "aliases": ["blender"],
+      "folders": ["Blender Foundation", "Blender"],
+      "vendors": ["Blender Foundation"]
+    },
+    {
+      "name": "audacity",
+      "aliases": ["audacity"],
+      "folders": ["Audacity"],
+      "vendors": ["Audacity"]
+    },
+    {
+      "name": "handbrake",
+      "aliases": ["handbrake"],
+      "folders": ["HandBrake"],
+      "vendors": ["HandBrake"]
+    },
+    {
+      "name": "wireshark",
+      "aliases": ["wireshark"],
+      "folders": ["Wireshark"],
+      "vendors": ["Wireshark"]
+    },
+    {
+      "name": "putty",
+      "aliases": ["putty"],
+      "folders": ["PuTTY"],
+      "vendors": ["Simon Tatham"]
+    },
+    {
+      "name": "filezilla",
+      "aliases": ["filezilla"],
+      "folders": ["FileZilla"],
+      "vendors": ["FileZilla"]
+    },
+    {
+      "name": "virtualbox",
+      "aliases": ["virtualbox", "vbox"],
+      "folders": ["Oracle\\VirtualBox", "VirtualBox"],
+      "vendors": ["Oracle"]
+    },
+    {
+      "name": "vmware",
+      "aliases": ["vmware", "vmplayer", "vmworkstation"],
+      "folders": ["VMware"],
+      "vendors": ["VMware"]
+    },
+    {
+      "name": "nvidia",
+      "aliases": ["nvidia", "geforce"],
+      "folders": ["NVIDIA", "NVIDIA Corporation"],
+      "vendors": ["NVIDIA", "NVIDIA Corporation"]
+    },
+    {
+      "name": "realtek",
+      "aliases": ["realtek"],
+      "folders": ["Realtek"],
+      "vendors": ["Realtek", "Realtek Semiconductor"]
+    },
+    {
+      "name": "intel",
+      "aliases": ["intel"],
+      "folders": ["Intel"],
+      "vendors": ["Intel", "Intel Corporation"]
+    },
+    {
+      "name": "minecraft",
+      "aliases": ["minecraft", "minecraft launcher"],
+      "folders": [".minecraft", "Minecraft Launcher"],
+      "vendors": ["Mojang", "Minecraft"]
+    },
+    {
+      "name": "roblox",
+      "aliases": ["roblox"],
+      "folders": ["Roblox"],
+      "vendors": ["Roblox", "Roblox Corporation"]
+    }
+  ],
+  "publishers": [
+    { "name": "google", "aliases": ["google", "google llc", "google inc"] },
+    { "name": "microsoft", "aliases": ["microsoft", "microsoft corporation"] },
+    { "name": "adobe", "aliases": ["adobe", "adobe inc", "adobe systems"] },
+    { "name": "mozilla", "aliases": ["mozilla", "mozilla corporation"] },
+    { "name": "valve", "aliases": ["valve", "valve corporation"] },
+    { "name": "electronic arts", "aliases": ["electronic arts", "ea"] },
+    { "name": "oracle", "aliases": ["oracle", "oracle corporation"] },
+    { "name": "nvidia", "aliases": ["nvidia", "nvidia corporation"] },
+    { "name": "realtek", "aliases": ["realtek", "realtek semiconductor"] },
+    { "name": "intel", "aliases": ["intel", "intel corporation"] },
+    { "name": "jetbrains", "aliases": ["jetbrains", "jetbrains s.r.o"] },
+    { "name": "python", "aliases": ["python", "python software foundation"] },
+    { "name": "nodejs", "aliases": ["nodejs", "node.js foundation"] },
+    { "name": "brave", "aliases": ["brave", "brave software"] },
+    { "name": "opera", "aliases": ["opera", "opera software"] },
+    { "name": "dropbox", "aliases": ["dropbox"] },
+    { "name": "spotify", "aliases": ["spotify", "spotify ab"] },
+    { "name": "discord", "aliases": ["discord", "discord inc"] },
+    { "name": "zoom", "aliases": ["zoom", "zoom video communications"] },
+    { "name": "slack", "aliases": ["slack", "slack technologies"] },
+    { "name": "blizzard", "aliases": ["blizzard", "blizzard entertainment"] },
+    { "name": "riot", "aliases": ["riot", "riot games"] },
+    { "name": "gog", "aliases": ["gog", "gog.com"] },
+    { "name": "epic", "aliases": ["epic", "epic games"] },
+    { "name": "docker", "aliases": ["docker", "docker inc"] },
+    { "name": "vmware", "aliases": ["vmware", "vmware inc"] },
+    { "name": "mojang", "aliases": ["mojang", "mojang ab"] },
+    { "name": "roblox", "aliases": ["roblox", "roblox corporation"] }
+  ]
+}
