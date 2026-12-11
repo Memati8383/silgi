@@ -246,29 +246,38 @@ pub fn quarantine(app: &AppEntry, items: &[JunkItem]) -> Result<QuarantineSessio
     let session_dir = paths::quarantine_dir().join(&id);
     fs::create_dir_all(&session_dir)?;
 
-    let mut stored = Vec::new();
-    let mut errors = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        match quarantine_one(item, index, &session_dir) {
-            Ok(Some(entry)) => stored.push(entry),
-            Ok(None) => {}
-            Err(error) => errors.push(format!("{}: {error}", item.display_name)),
-        }
-    }
-
-    let size_bytes = stored.iter().map(|item| item.size_bytes).sum();
-    let session = QuarantineSession {
+    let manifest_path = session_dir.join("manifest.json");
+    let mut session = QuarantineSession {
         id: id.clone(),
         app_id: app.id.clone(),
         app_name: app.name.clone(),
         created_at: crate::core::util::now_iso(),
-        item_count: stored.len(),
-        size_bytes,
+        item_count: 0,
+        size_bytes: 0,
         restored: false,
-        items: stored,
-        errors,
+        items: Vec::new(),
+        errors: Vec::new(),
     };
-    crate::core::util::write_json_atomic(&session_dir.join("manifest.json"), &session)?;
+    // A valid (empty) manifest exists before the first move, and it is rewritten
+    // after every item. Previously the manifest was only written at the end, so
+    // a crash mid-batch left moved files in the session folder that nothing
+    // pointed at — impossible to restore, invisible in the UI.
+    crate::core::util::write_json_atomic(&manifest_path, &session)?;
+
+    for (index, item) in items.iter().enumerate() {
+        match quarantine_one(item, index, &session_dir) {
+            Ok(Some(entry)) => {
+                session.item_count += 1;
+                session.size_bytes += entry.size_bytes;
+                session.items.push(entry);
+            }
+            Ok(None) => {}
+            Err(error) => session
+                .errors
+                .push(format!("{}: {error}", item.display_name)),
+        }
+        crate::core::util::write_json_atomic(&manifest_path, &session)?;
+    }
 
     // Failures are reported on the session rather than as an error: returning
     // Err here used to hide a session that had already been written, so the UI
@@ -480,8 +489,8 @@ fn has_reparse_ancestor(path: &Path) -> bool {
     loop {
         match fs::symlink_metadata(&current) {
             Ok(meta) => {
-                if meta.file_type().is_symlink()
-                    || (meta.file_attributes() & 0x400) != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+                if meta.file_type().is_symlink() || (meta.file_attributes() & 0x400) != 0
+                // FILE_ATTRIBUTE_REPARSE_POINT
                 {
                     return true;
                 }
@@ -535,7 +544,7 @@ fn restore_paths_ok(
 /// the one extra key tolerated for such an item — and only for the parent the
 /// item was quarantined from, never for an arbitrary key the file names.
 fn validate_reg_export(path: &Path, value_parent: Option<&str>) -> Result<(), String> {
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let text = read_reg_text(path)?;
     let mut sections = 0usize;
     for line in text.lines() {
         let line = line.trim();
@@ -543,8 +552,11 @@ fn validate_reg_export(path: &Path, value_parent: Option<&str>) -> Result<(), St
             continue;
         }
         let body = &line[1..line.len() - 1];
-        // `[-HKLM\…]` deletes the key on import, not just writes it.
-        let key = normalize_hive(body.strip_prefix('-').unwrap_or(body).trim());
+        // `[-HKLM\…]` deletes the key on import. Restoring must never delete.
+        if body.trim_start().starts_with('-') {
+            return Err("registry export contains a delete section".into());
+        }
+        let key = normalize_hive(body.trim());
         sections += 1;
         if crate::core::safety::check_registry_removable(&key).is_ok() {
             continue;
@@ -562,6 +574,25 @@ fn validate_reg_export(path: &Path, value_parent: Option<&str>) -> Result<(), St
     Ok(())
 }
 
+/// `reg export` writes UTF-16LE with a BOM. `read_to_string` rejects those
+/// bytes, so every registry restore used to fail with "stream did not contain
+/// valid UTF-8". Decode the BOM variant explicitly (and accept UTF-8 exports
+/// produced by other tools).
+fn read_reg_text(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    if let Some(body) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let (pairs, _) = body.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+        String::from_utf16(&units).map_err(|error| error.to_string())
+    } else if let Some(body) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let (pairs, _) = body.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|pair| u16::from_be_bytes(*pair)).collect();
+        String::from_utf16(&units).map_err(|error| error.to_string())
+    } else {
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
 /// `HKEY_LOCAL_MACHINE\…` → `HKLM\…` so the allow/deny rules can match.
 fn normalize_hive(key: &str) -> String {
     for (long, short) in [
@@ -569,7 +600,10 @@ fn normalize_hive(key: &str) -> String {
         ("HKEY_CURRENT_USER", "HKCU"),
         ("HKEY_CLASSES_ROOT", "HKCR"),
     ] {
-        if key.len() > long.len() && key[..long.len()].eq_ignore_ascii_case(long) {
+        if let Some(prefix) = key.get(..long.len())
+            && key.len() > long.len()
+            && prefix.eq_ignore_ascii_case(long)
+        {
             return format!("{short}{}", &key[long.len()..]);
         }
     }
@@ -597,17 +631,14 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
                 let Some(stored) = item.stored_path.as_deref() else {
                     continue;
                 };
-                let (source, destination) = match restore_paths_ok(
-                    stored,
-                    &item.original_path,
-                    &session_dir,
-                ) {
-                    Ok(paths) => paths,
-                    Err(error) => {
-                        warnings.push(format!("{}: {error}", item.original_path));
-                        continue;
-                    }
-                };
+                let (source, destination) =
+                    match restore_paths_ok(stored, &item.original_path, &session_dir) {
+                        Ok(paths) => paths,
+                        Err(error) => {
+                            warnings.push(format!("{}: {error}", item.original_path));
+                            continue;
+                        }
+                    };
                 if destination.exists() {
                     warnings.push(format!("{} already exists", destination.display()));
                     continue;
@@ -678,6 +709,34 @@ pub fn delete_session(session_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_exports_are_decoded_from_utf16() {
+        let dir = temp_dir("utf16-reg");
+        let path = dir.join("key.reg");
+        let text = "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\SilgiTest]\r\n\"x\"=\"y\"\r\n";
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&path, bytes).unwrap();
+        let decoded = read_reg_text(&path).expect("UTF-16 export must decode");
+        assert!(decoded.contains("[HKEY_CURRENT_USER\\Software\\SilgiTest]"));
+    }
+
+    #[test]
+    fn hive_prefix_normalization_handles_unicode_and_case() {
+        assert_eq!(
+            normalize_hive("HKEY_LOCAL_MACHINE\\SOFTWARE\\Vendor"),
+            "HKLM\\SOFTWARE\\Vendor"
+        );
+        // A multi-byte character at the old byte-slicing boundary must not panic.
+        assert_eq!(
+            normalize_hive("HKEY_ÇURRENT_USER\\Software"),
+            "HKEY_ÇURRENT_USER\\Software"
+        );
+        assert_eq!(normalize_hive("HKLM\\SOFTWARE"), "HKLM\\SOFTWARE");
+    }
 
     /// A fresh directory under the system temp folder. Never the user's real
     /// content: these tests exercise the destructive paths for real.
