@@ -1,0 +1,38 @@
+// Central color tokens for the custom layout. Standard widgets follow the
+// system color scheme on their own; everything Silgi draws itself goes through
+// this global so the Settings theme switch can repaint the whole window.
+export global Theme {
+    in-out property <bool> dark: true;
+
+    out property <color> bg: dark ? #0E1016 : #F4F6FB;
+    out property <color> sidebar: dark ? #13161F : #FFFFFF;
+    out property <color> surface: dark ? #161922 : #FFFFFF;
+    out property <color> surface-2: dark ? #171A23 : #F1F4F9;
+    out property <color> surface-3: dark ? #1E2433 : #E9EEF7;
+    out property <color> hover: dark ? #1D2230 : #EEF2F9;
+    out property <color> active: dark ? #232A3B : #E4EBF7;
+    out property <color> rail: dark ? #232836 : #E2E7F0;
+
+    out property <color> border: dark ? #252A38 : #DDE3EE;
+    out property <color> border-strong: dark ? #2E364A : #C7D0E0;
+    out property <color> chip-border: dark ? #334155 : #CBD5E1;
+
+    out property <color> text: dark ? #F8FAFC : #0F172A;
+    out property <color> muted: dark ? #94A3B8 : #64748B;
+    out property <color> soft: dark ? #CBD5E1 : #334155;
+
+    out property <color> accent: dark ? #60A5FA : #2563EB;
+    out property <color> accent-soft: dark ? #93C5FD : #1D4ED8;
+    out property <color> on-accent: #FFFFFF;
+
+    out property <color> success: #22C55E;
+    out property <color> success-text: dark ? #4ADE80 : #15803D;
+    out property <color> warn: #F59E0B;
+    out property <color> warn-text: dark ? #FCD34D : #B45309;
+    out property <color> warn-text-strong: dark ? #FDE68A : #92400E;
+    out property <color> warn-bg: dark ? #2C2314 : #FEF3C7;
+    out property <color> warn-border: dark ? #57411D : #FCD34D;
+    out property <color> danger: dark ? #F87171 : #DC2626;
+
+    out property <color> overlay: #000000B8;
+}
