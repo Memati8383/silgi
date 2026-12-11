@@ -19,6 +19,8 @@ src-tauri/gen
 # Test artifacts
 test/shots
 *.tsbuildinfo
+__pycache__/
+.pytest_cache/
 
 # Editor directories and files
 .vscode/*

@@ -14,7 +14,7 @@ if (Test-Path $fake) {
     Write-Warning "Fake app script not found at $fake"
 }
 
-$exe = 'C:\Silgi\silgi.exe'
+$exe = 'C:\Silgi\silgi-slint.exe'
 if (-not (Test-Path $exe)) {
     Write-Warning "Silgi not found at $exe"
 } else {

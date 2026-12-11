@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
 $outDir = Join-Path $root "src-tauri\target\$profileDir"
-$exe = Join-Path $outDir 'silgi.exe'
+$exe = Join-Path $outDir 'silgi-slint.exe'
 
 function Test-SandboxFeature {
     try {
@@ -32,7 +32,7 @@ if (-not (Test-SandboxFeature)) {
 
 if (-not $NoBuild -and -not (Test-Path $exe)) {
     Write-Host "Silgi not built yet at $exe" -ForegroundColor Yellow
-    Write-Host 'Run: npm run tauri build'
+    Write-Host 'Run: cargo build --release --bin silgi-slint'
     exit 1
 }
 
