@@ -10,8 +10,18 @@ env:
 
 jobs:
   build:
-    name: Build Windows binaries
+    name: Build (${{ matrix.target }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x64 is the default download; the updater picks the asset whose
+          # name contains the architecture of the running binary.
+          - target: x86_64-pc-windows-msvc
+            arch: x86_64
+          - target: aarch64-pc-windows-msvc
+            arch: aarch64
     permissions:
       contents: write
     env:
@@ -20,13 +30,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.target }}
 
       - name: Build Slint UI and CLI (release)
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin silgi-slint --bin silgi-cli
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }} --bin silgi-slint --bin silgi-cli
 
       # Code signing is optional: when the repository has a base64-encoded
       # PFX in the SIGNING_CERT secret, every produced binary is signed
@@ -44,8 +57,8 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           $targets = @(
-            "src-tauri\target\release\silgi-slint.exe",
-            "src-tauri\target\release\silgi-cli.exe"
+            "src-tauri\target\${{ matrix.target }}\release\silgi-slint.exe",
+            "src-tauri\target\${{ matrix.target }}\release\silgi-cli.exe"
           )
           foreach ($target in $targets) {
             & $signtool.FullName sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr $env:SIGNING_TIME /td SHA256 $target
@@ -55,17 +68,30 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item src-tauri\target\release\silgi-slint.exe release\
-          Copy-Item src-tauri\target\release\silgi-cli.exe release\
+          $bin = "src-tauri\target\${{ matrix.target }}\release"
+          Copy-Item "$bin\silgi-slint.exe" "release\silgi-slint-${{ matrix.arch }}-pc-windows-msvc.exe"
+          Copy-Item "$bin\silgi-cli.exe" "release\silgi-cli-${{ matrix.arch }}-pc-windows-msvc.exe"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: silgi-windows
+          name: silgi-${{ matrix.target }}
           path: release/*
 
-      - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+  publish:
+    name: Attach binaries to the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
           files: release/*

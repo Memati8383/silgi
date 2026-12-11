@@ -51,6 +51,24 @@ python -m pytest test/gui -v
 | `test_smoke.py` | Pencere açılışı, gösterge paneli, 12 sekmenin tamamına geçiş, kenar çubuğu daralt/genişlet |
 | `test_settings.py` | Ayar kaydı, yeniden başlatma sonrası geri yükleme, hızlı ardışık değişiklikler, 900x600 minimum boyutta gezinme ve kaydırma |
 | `test_uninstall.py` | Arama, onay penceresi, iptal, gerçek kaldırma, geçmiş kaydı, kalıntı karantinası, büyük/küçük harf duyarsız arama |
+| `test_features.py` | TR→EN dil geçişi ve kalıcılığı, açık/koyu tema (piksel doğrulamalı), toplu kaldırma, canlı izleme olayı, yerel sahte uç noktaya karşı güncelleme denetimi |
+
+### Yeni özellik testleri
+
+- **Dil:** Ayarlar'da `English` düğmesine tıklanır; hem Slint kataloğundan gelen
+  statik etiketler (`Language and theme`) hem de Rust'tan gelen alt başlık
+  değişir, `settings.json` `language: "en"` olur ve yeniden başlatmada korunur.
+- **Tema:** `Açık`/`Koyu` düğmeleri sonrası pencereden alınan görüntünün arka
+  plan pikseli parlaklık eşiğiyle doğrulanır; seçim yeniden başlatmada korunur.
+- **Toplu kaldırma:** Sahte uygulamanın satır onay kutusu işaretlenir, onay
+  penceresi kabul edilir; kayıt defteri anahtarı, geçmiş kaydı ve satırın
+  listeden kalkması doğrulanır.
+- **Canlı izleme:** Uygulama açıkken sahte uygulama kurulur; İzleyici sekmesinde
+  "Yeni yüklendi" olayı ve "Canlı izleme açık" durumu beklenir.
+- **Güncelleme:** Test içinde yerel bir HTTP sunucusu GitHub Releases JSON'u
+  döndürür; `SILGI_UPDATE_API` ile uygulamaya verilir ve "Güncelleme bulundu:
+  v9.9.9" ile "Şimdi güncelle" düğmesi doğrulanır. `SILGI_NO_UPDATE_CHECK=1`
+  açılış denetimini kapatır.
 
 ## Sorun giderme
 
