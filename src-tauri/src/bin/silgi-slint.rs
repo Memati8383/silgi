@@ -1,10 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use silgi_lib::core::{commands, inventory, models, monitor, quarantine, safety, settings, startup, uninstall};
+use silgi_lib::core::{
+    commands, inventory, models, monitor, quarantine, safety, settings, startup, util,
+};
 use slint::{ModelRc, SharedString, VecModel};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
+
+/// Serializes (and orders) the background settings writes. Without this, two
+/// quick toggles could spawn two threads whose writes land in reverse order,
+/// leaving the older value on disk.
+static SETTINGS_SAVE_LOCK: Mutex<()> = Mutex::new(());
+static SETTINGS_SAVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct AppState {
@@ -14,11 +23,13 @@ struct AppState {
     query: String,
     all_apps: Vec<models::AppEntry>,
     all_rows: Vec<UiRow>,
+    leftover_apps: std::collections::HashMap<String, models::AppEntry>,
+    leftover_items: std::collections::HashMap<String, models::JunkItem>,
 }
 
 fn format_bytes(bytes: u64) -> String {
     if bytes == 0 {
-        return "—".into();
+        return "0 B".into();
     }
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -95,8 +106,14 @@ fn apps_to_rows(apps: &[models::AppEntry], filter: i32) -> Vec<UiRow> {
                 title: SharedString::from(app.name.clone()),
                 subtitle: SharedString::from(sub_parts.join(" · ")),
                 badge: SharedString::from(source_label(&app.source)),
-                size_text: SharedString::from(app.size_bytes.map(format_bytes).unwrap_or_else(|| "—".into())),
-                date_text: SharedString::from(app.install_date.clone().unwrap_or_else(|| "—".into())),
+                size_text: SharedString::from(
+                    app.size_bytes
+                        .map(format_bytes)
+                        .unwrap_or_else(|| "—".into()),
+                ),
+                date_text: SharedString::from(
+                    app.install_date.clone().unwrap_or_else(|| "—".into()),
+                ),
                 is_protected: app.is_protected,
                 enabled: true,
                 has_toggle: false,
@@ -109,16 +126,49 @@ fn apps_to_rows(apps: &[models::AppEntry], filter: i32) -> Vec<UiRow> {
         .collect()
 }
 
+fn history_status_label(status: &str) -> &'static str {
+    match status {
+        "success" => "Başarılı",
+        "partial" => "Kısmi",
+        "failed" => "Başarısız",
+        "no_uninstaller" => "Kaldırıcı yok",
+        _ => "Bilinmiyor",
+    }
+}
+
+/// `2026-12-12T06:00:00+03:00` → `2026-12-12 06:00`, which fits the date
+/// column instead of being clipped after the hour.
+fn short_timestamp(value: &str) -> String {
+    let trimmed = value.trim();
+    if let Some((date, rest)) = trimmed.split_once('T') {
+        let time: String = rest.chars().take(5).collect();
+        return format!("{date} {time}");
+    }
+    trimmed.to_string()
+}
+
+fn fold(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .filter(|c| *c != '\u{307}')
+        .map(|c| match c {
+            'ı' => 'i',
+            _ => c,
+        })
+        .collect()
+}
+
 fn filter_rows(all: &[UiRow], query: &str) -> ModelRc<UiRow> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = fold(query.trim());
     let filtered: Vec<UiRow> = if q.is_empty() {
         all.to_vec()
     } else {
         all.iter()
             .filter(|r| {
-                r.title.to_ascii_lowercase().contains(&q)
-                    || r.subtitle.to_ascii_lowercase().contains(&q)
-                    || r.badge.to_ascii_lowercase().contains(&q)
+                fold(&r.title).contains(&q)
+                    || fold(&r.subtitle).contains(&q)
+                    || fold(&r.badge).contains(&q)
             })
             .cloned()
             .collect()
@@ -128,16 +178,46 @@ fn filter_rows(all: &[UiRow], query: &str) -> ModelRc<UiRow> {
 
 fn tab_header(tab: i32) -> (&'static str, &'static str) {
     match tab {
-        0 => ("Anasayfa", "Sistem özeti, uygulama dağılımı ve hızlı işlemler."),
-        1 => ("Uygulamalar", "Kurulu programları inceleyin, kaldırın ve geride kalanları temizleyin."),
-        2 => ("Kalıntılar", "Önceki kaldırmalardan kalan dosya ve kayıt defteri artıkları."),
-        3 => ("İzleyici", "Kurulum izleme oturumları ve sistem değişiklikleri."),
-        4 => ("Başlangıç", "Windows açılışında otomatik başlayan programlar ve görevler."),
-        5 => ("Windows özellikleri", "İsteğe bağlı Windows bileşenlerini açın veya kapatın."),
-        6 => ("Güncellemeler", "Yüklü Windows güvenlik ve sistem güncellemeleri."),
-        7 => ("Tarayıcı uzantıları", "Chrome, Edge, Brave ve Firefox uzantılarını yönetin."),
-        8 => ("Paket yöneticileri", "Winget, Scoop ve Chocolatey paketlerini görüntüleyin ve kaldırın."),
-        9 => ("Karantina", "Kaldırılan dosyaların yedekleri; gerekirse geri yükleyin."),
+        0 => (
+            "Anasayfa",
+            "Sistem özeti, uygulama dağılımı ve hızlı işlemler.",
+        ),
+        1 => (
+            "Uygulamalar",
+            "Kurulu programları inceleyin, kaldırın ve geride kalanları temizleyin.",
+        ),
+        2 => (
+            "Kalıntılar",
+            "Önceki kaldırmalardan kalan dosya ve kayıt defteri artıkları.",
+        ),
+        3 => (
+            "İzleyici",
+            "Kurulum izleme oturumları ve sistem değişiklikleri.",
+        ),
+        4 => (
+            "Başlangıç",
+            "Windows açılışında otomatik başlayan programlar ve görevler.",
+        ),
+        5 => (
+            "Windows özellikleri",
+            "İsteğe bağlı Windows bileşenlerini açın veya kapatın.",
+        ),
+        6 => (
+            "Güncellemeler",
+            "Yüklü Windows güvenlik ve sistem güncellemeleri.",
+        ),
+        7 => (
+            "Tarayıcı uzantıları",
+            "Chrome, Edge, Brave ve Firefox uzantılarını yönetin.",
+        ),
+        8 => (
+            "Paket yöneticileri",
+            "Winget, Scoop ve Chocolatey paketlerini görüntüleyin ve kaldırın.",
+        ),
+        9 => (
+            "Karantina",
+            "Kaldırılan dosyaların yedekleri; gerekirse geri yükleyin.",
+        ),
         10 => ("Geçmiş", "Tamamlanan kaldırma ve temizlik işlemleri."),
         11 => ("Ayarlar", "Silgi uygulama tercihleri ve güvenlik ayarları."),
         12 => ("Hakkında", "Uygulama bilgileri, sürüm ve teknik detaylar."),
@@ -158,6 +238,58 @@ enum TabLoad {
     Dashboard(DashboardData),
     Apps(Vec<models::AppEntry>),
     Rows(Vec<UiRow>),
+    Leftovers(Vec<(models::AppEntry, models::JunkItem)>),
+}
+
+fn junk_label(kind: models::JunkKind) -> &'static str {
+    match kind {
+        models::JunkKind::File => "Dosya",
+        models::JunkKind::Dir => "Klasör",
+        models::JunkKind::Shortcut => "Kısayol",
+        models::JunkKind::RegKey => "Kayıt anahtarı",
+        models::JunkKind::RegValue => "Kayıt değeri",
+        models::JunkKind::Service => "Servis",
+        models::JunkKind::Task => "Görev",
+        models::JunkKind::Prefetch => "Prefetch",
+        models::JunkKind::FirewallRule => "Güvenlik duvarı",
+    }
+}
+
+/// Leftovers for applications that were uninstalled earlier. History keeps the
+/// app name and publisher, which is exactly what the leftover scanner needs;
+/// the same protected-path checks run before anything can be quarantined.
+fn scan_history_leftovers() -> Vec<(models::AppEntry, models::JunkItem)> {
+    let apps = commands::list_apps(Some(false));
+    let cfg = settings::load();
+    let mut seen_apps = std::collections::HashSet::new();
+    let mut seen_items = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for entry in settings::load_history().into_iter().take(25) {
+        let key = fold(&format!(
+            "{}|{}",
+            entry.app_name,
+            entry.publisher.clone().unwrap_or_default()
+        ));
+        if !seen_apps.insert(key) {
+            continue;
+        }
+        let app = models::AppEntry {
+            id: entry.app_id.clone(),
+            name: entry.app_name.clone(),
+            publisher: entry.publisher.clone(),
+            ..Default::default()
+        };
+        for item in silgi_lib::core::junk::scan_leftovers(&app, &apps, cfg.deep_registry_scan) {
+            if item.protected || !seen_items.insert(item.path.to_ascii_lowercase()) {
+                continue;
+            }
+            result.push((app.clone(), item));
+            if result.len() >= 400 {
+                return result;
+            }
+        }
+    }
+    result
 }
 
 fn load_tab(tab: i32) -> Result<TabLoad, String> {
@@ -180,29 +312,7 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
             }))
         }
         1 => Ok(TabLoad::Apps(commands::list_apps(Some(false)))),
-        2 => {
-            let items: Vec<models::JunkItem> = Vec::new();
-            Ok(TabLoad::Rows(
-                items
-                    .into_iter()
-                    .map(|j| UiRow {
-                        id: SharedString::from(j.id),
-                        title: SharedString::from(j.display_name),
-                        subtitle: SharedString::from(j.path.clone()),
-                        badge: SharedString::from(format!("{:?}", j.kind)),
-                        size_text: SharedString::from(format_bytes(j.size_bytes.unwrap_or(0))),
-                        date_text: SharedString::default(),
-                        is_protected: false,
-                        enabled: true,
-                        has_toggle: false,
-                        has_folder: true,
-                        folder_path: SharedString::from(j.path),
-                        has_remove: true,
-                        remove_label: SharedString::from("Temizle"),
-                    })
-                    .collect(),
-            ))
-        }
+        2 => Ok(TabLoad::Leftovers(scan_history_leftovers())),
         3 => {
             let sessions = monitor::list_sessions();
             Ok(TabLoad::Rows(
@@ -302,7 +412,9 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
                     .map(|ext| UiRow {
                         id: SharedString::from(ext.id),
                         title: SharedString::from(ext.name),
-                        subtitle: SharedString::from(ext.description.unwrap_or_else(|| ext.path.clone())),
+                        subtitle: SharedString::from(
+                            ext.description.unwrap_or_else(|| ext.path.clone()),
+                        ),
                         badge: SharedString::from(ext.browser),
                         size_text: SharedString::default(),
                         date_text: SharedString::from(ext.version.unwrap_or_default()),
@@ -351,7 +463,11 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
                         id: SharedString::from(s.id),
                         title: SharedString::from(s.app_name),
                         subtitle: SharedString::from(format!("{} öğe", s.items.len())),
-                        badge: SharedString::from(if s.restored { "Geri yüklendi" } else { "Karantina" }),
+                        badge: SharedString::from(if s.restored {
+                            "Geri yüklendi"
+                        } else {
+                            "Karantina"
+                        }),
                         size_text: SharedString::default(),
                         date_text: SharedString::from(s.created_at),
                         is_protected: false,
@@ -374,9 +490,9 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
                         id: SharedString::from(h.id),
                         title: SharedString::from(h.app_name),
                         subtitle: SharedString::from(format!("{} öğe", h.item_count)),
-                        badge: SharedString::from(h.status),
+                        badge: SharedString::from(history_status_label(&h.status)),
                         size_text: SharedString::from(format_bytes(h.size_bytes)),
-                        date_text: SharedString::from(h.created_at),
+                        date_text: SharedString::from(short_timestamp(&h.created_at)),
                         is_protected: false,
                         enabled: true,
                         has_toggle: false,
@@ -439,11 +555,14 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                     Ok(TabLoad::Dashboard(d)) => {
                         let total = d.apps.len();
                         let total_size: u64 = d.apps.iter().filter_map(|a| a.size_bytes).sum();
-                        let desktop_count = d.apps.iter().filter(|a| app_matches_filter(a, 1)).count();
-                        let store_count = d.apps.iter().filter(|a| app_matches_filter(a, 2)).count();
+                        let desktop_count =
+                            d.apps.iter().filter(|a| app_matches_filter(a, 1)).count();
+                        let store_count =
+                            d.apps.iter().filter(|a| app_matches_filter(a, 2)).count();
                         let game_count = d.apps.iter().filter(|a| app_matches_filter(a, 3)).count();
                         let pkg_count = d.apps.iter().filter(|a| app_matches_filter(a, 4)).count();
-                        let portable_count = d.apps.iter().filter(|a| app_matches_filter(a, 5)).count();
+                        let portable_count =
+                            d.apps.iter().filter(|a| app_matches_filter(a, 5)).count();
 
                         ui.set_stat_total_apps(SharedString::from(total.to_string()));
                         ui.set_stat_total_size(SharedString::from(format_bytes(total_size)));
@@ -458,7 +577,10 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                         ui.set_ratio_pkg(pkg_count as f32 / denom);
                         ui.set_ratio_game(game_count as f32 / denom);
                         ui.set_ratio_portable(portable_count as f32 / denom);
-                        ui.set_stat_startup(SharedString::from(format!("{} / {}", d.startup_enabled, d.startup_total)));
+                        ui.set_stat_startup(SharedString::from(format!(
+                            "{} / {}",
+                            d.startup_enabled, d.startup_total
+                        )));
                         ui.set_stat_extensions(SharedString::from(d.extensions_count.to_string()));
                         ui.set_stat_quarantine(SharedString::from(d.quarantine_count.to_string()));
                         ui.set_stat_history(SharedString::from(d.history.len().to_string()));
@@ -468,13 +590,15 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                             .iter()
                             .filter(|a| a.size_bytes.unwrap_or(0) > 0)
                             .collect();
-                        sized.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+                        sized.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
                         let top: Vec<TopApp> = sized
                             .into_iter()
                             .take(5)
                             .map(|a| TopApp {
                                 name: SharedString::from(a.name.clone()),
-                                size_text: SharedString::from(format_bytes(a.size_bytes.unwrap_or(0))),
+                                size_text: SharedString::from(format_bytes(
+                                    a.size_bytes.unwrap_or(0),
+                                )),
                             })
                             .collect();
                         ui.set_top_apps(ModelRc::new(VecModel::from(top)));
@@ -487,9 +611,9 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                                 id: SharedString::from(h.id),
                                 title: SharedString::from(h.app_name),
                                 subtitle: SharedString::from(format!("{} öğe", h.item_count)),
-                                badge: SharedString::from(h.status),
+                                badge: SharedString::from(history_status_label(&h.status)),
                                 size_text: SharedString::from(format_bytes(h.size_bytes)),
-                                date_text: SharedString::from(h.created_at),
+                                date_text: SharedString::from(short_timestamp(&h.created_at)),
                                 is_protected: false,
                                 enabled: true,
                                 has_toggle: false,
@@ -525,25 +649,70 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                         st.all_apps = apps;
                         st.all_rows = apps_to_rows(&st.all_apps, filter);
                         ui.set_rows(filter_rows(&st.all_rows, &st.query));
-                        ui.set_status_text(SharedString::from(format!("{total} uygulama listelendi.")));
+                        ui.set_status_text(SharedString::from(format!(
+                            "{total} uygulama listelendi."
+                        )));
                     }
                     Ok(TabLoad::Rows(rows)) => {
                         if tab == 12 {
                             ui.set_status_text(SharedString::from("Silgi v0.1.0"));
-                        } else if tab == 11
-                            && let Some(r) = rows.first()
-                        {
-                            ui.set_cfg_quarantine_days(r.title.parse().unwrap_or(30));
-                            ui.set_cfg_restore_point(r.is_protected);
-                            ui.set_cfg_quarantine_leftovers(r.enabled);
-                            ui.set_cfg_language(r.id.clone());
+                        } else if tab == 11 {
+                            let cfg = settings::load();
+                            ui.set_cfg_quarantine_days(cfg.quarantine_days as i32);
+                            ui.set_cfg_restore_point(cfg.create_restore_point);
+                            ui.set_cfg_quarantine_leftovers(cfg.quarantine_leftovers);
+                            ui.set_cfg_language(cfg.language.clone().into());
+                            ui.set_cfg_auto_scan_leftovers(cfg.scan_leftovers);
+                            ui.set_cfg_deep_registry_scan(cfg.deep_registry_scan);
+                            ui.set_cfg_confirm_before_delete(cfg.confirm_before_delete);
+                            ui.set_cfg_close_running_apps(cfg.close_running_apps);
+                            ui.set_cfg_show_system_apps(cfg.show_system_apps);
+                            ui.set_cfg_compact_list(cfg.compact_list);
+                            ui.set_cfg_auto_refresh(cfg.auto_refresh);
                             ui.set_status_text(SharedString::from("Ayarlar yüklendi."));
                         } else {
                             let count = rows.len();
                             st.all_rows = rows;
                             ui.set_rows(filter_rows(&st.all_rows, &st.query));
-                            ui.set_status_text(SharedString::from(format!("{count} öğe listelendi.")));
+                            ui.set_status_text(SharedString::from(format!(
+                                "{count} öğe listelendi."
+                            )));
                         }
+                    }
+                    Ok(TabLoad::Leftovers(pairs)) => {
+                        let mut owners = std::collections::HashMap::new();
+                        let mut items_map = std::collections::HashMap::new();
+                        let mut rows = Vec::new();
+                        for (app, item) in pairs {
+                            owners.insert(item.id.clone(), app);
+                            let row = UiRow {
+                                id: SharedString::from(item.id.clone()),
+                                title: SharedString::from(item.display_name.clone()),
+                                subtitle: SharedString::from(item.path.clone()),
+                                badge: SharedString::from(junk_label(item.kind)),
+                                size_text: SharedString::from(
+                                    item.size_bytes.map(format_bytes).unwrap_or_default(),
+                                ),
+                                date_text: SharedString::default(),
+                                is_protected: item.protected,
+                                enabled: true,
+                                has_toggle: false,
+                                has_folder: true,
+                                folder_path: SharedString::from(item.path.clone()),
+                                has_remove: !item.protected,
+                                remove_label: SharedString::from("Karantinaya Al"),
+                            };
+                            items_map.insert(item.id.clone(), item);
+                            rows.push(row);
+                        }
+                        st.leftover_apps = owners;
+                        st.leftover_items = items_map;
+                        let count = rows.len();
+                        st.all_rows = rows;
+                        ui.set_rows(filter_rows(&st.all_rows, &st.query));
+                        ui.set_status_text(SharedString::from(format!(
+                            "{count} kalıntı bulundu. Seçtikleriniz karantinaya alınır."
+                        )));
                     }
                     Err(err) => {
                         ui.set_status_text(SharedString::from(format!("Hata: {err}")));
@@ -557,6 +726,8 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     ui.set_is_elevated(safety::is_elevated());
+    ui.set_is_admin(safety::is_elevated());
+    ui.set_app_version(SharedString::from(env!("CARGO_PKG_VERSION")));
     let state = Arc::new(Mutex::new(AppState::default()));
 
     spawn_load(ui.as_weak(), state.clone(), 0);
@@ -613,13 +784,11 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     ui.on_open_folder(move |path| {
-        let _ = commands::open_in_explorer(path.to_string());
+        commands::open_in_explorer(path.to_string());
     });
 
     ui.on_open_url(move |url| {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url.as_str()])
-            .spawn();
+        let _ = util::open_url(url.as_str());
     });
 
     ui.on_relaunch_elevated(move || {
@@ -628,20 +797,61 @@ fn main() -> Result<(), slint::PlatformError> {
 
     {
         let ui_weak = ui.as_weak();
-        ui.on_save_settings(move |days, restore_point, quarantine_leftovers, lang| {
-            let mut cfg = settings::load();
-            cfg.quarantine_days = days.max(1) as u32;
-            cfg.create_restore_point = restore_point;
-            cfg.scan_leftovers = quarantine_leftovers;
-            cfg.language = lang.to_string();
-            let res = settings::save(&cfg);
-            if let Some(ui) = ui_weak.upgrade() {
-                match res {
-                    Ok(()) => ui.set_status_text(SharedString::from("Ayarlar kaydedildi.")),
-                    Err(e) => ui.set_status_text(SharedString::from(format!("Hata: {e}"))),
-                }
-            }
-        });
+        ui.on_save_settings(
+            move |days,
+                  restore_point,
+                  scan_leftovers,
+                  quarantine_leftovers,
+                  lang,
+                  deep_registry_scan,
+                  confirm_before_delete,
+                  close_running_apps,
+                  show_system_apps,
+                  compact_list,
+                  auto_refresh| {
+                let ui_weak = ui_weak.clone();
+                let generation = SETTINGS_SAVE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                // Settings live on disk; never block the UI thread on the
+                // inter-process lock while the user is clicking +/-. Only the
+                // newest queued write is applied, so rapid toggles cannot be
+                // persisted out of order.
+                std::thread::spawn(move || {
+                    let res = {
+                        let _guard = SETTINGS_SAVE_LOCK
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if SETTINGS_SAVE_GENERATION.load(Ordering::SeqCst) != generation {
+                            return;
+                        }
+                        let mut cfg = settings::load();
+                        cfg.quarantine_days = days.clamp(1, 365) as u32;
+                        cfg.create_restore_point = restore_point;
+                        cfg.scan_leftovers = scan_leftovers;
+                        cfg.quarantine_leftovers = quarantine_leftovers;
+                        cfg.language = lang.to_string();
+                        cfg.deep_registry_scan = deep_registry_scan;
+                        cfg.confirm_before_delete = confirm_before_delete;
+                        cfg.close_running_apps = close_running_apps;
+                        cfg.show_system_apps = show_system_apps;
+                        cfg.compact_list = compact_list;
+                        cfg.auto_refresh = auto_refresh;
+                        settings::save(&cfg)
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            match res {
+                                Ok(()) => {
+                                    ui.set_status_text(SharedString::from("Ayarlar kaydedildi."))
+                                }
+                                Err(e) => {
+                                    ui.set_status_text(SharedString::from(format!("Hata: {e}")))
+                                }
+                            }
+                        }
+                    });
+                });
+            },
+        );
     }
 
     {
@@ -657,13 +867,18 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         ui.on_clear_history_clicked(move || {
-            let res = settings::clear_history();
-            if let Some(ui) = ui_weak.upgrade() {
-                match res {
-                    Ok(()) => ui.set_status_text(SharedString::from("Geçmiş temizlendi.")),
-                    Err(e) => ui.set_status_text(SharedString::from(format!("Hata: {e}"))),
-                }
-            }
+            let ui_weak = ui_weak.clone();
+            std::thread::spawn(move || {
+                let res = settings::clear_history();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        match res {
+                            Ok(()) => ui.set_status_text(SharedString::from("Geçmiş temizlendi.")),
+                            Err(e) => ui.set_status_text(SharedString::from(format!("Hata: {e}"))),
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -677,10 +892,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let state_clone = state.clone();
             std::thread::spawn(move || {
                 let res = match tab {
-                    4 => startup::toggle_startup(&id_str, enabled).map_err(|e| e.to_string()),
+                    4 => commands::set_startup(id_str.clone(), enabled),
                     5 => commands::set_feature(id_str.clone(), enabled).map(|_| ()),
-                    7 => inventory::extensions::set_extension_enabled(&id_str, enabled)
-                        .map_err(|e| e.to_string()),
+                    7 => commands::set_extension(id_str.clone(), enabled),
                     _ => Ok(()),
                 };
                 let _ = slint::invoke_from_event_loop(move || {
@@ -688,9 +902,12 @@ fn main() -> Result<(), slint::PlatformError> {
                         let mut st = state_clone.lock().unwrap();
                         match res {
                             Ok(()) => {
-                                if let Some(row) = st.all_rows.iter_mut().find(|r| r.id.as_str() == id_str) {
+                                if let Some(row) =
+                                    st.all_rows.iter_mut().find(|r| r.id.as_str() == id_str)
+                                {
                                     row.enabled = enabled;
                                 }
+                                ui.set_rows(filter_rows(&st.all_rows, &st.query));
                                 ui.set_status_text(SharedString::from("Güncellendi."));
                             }
                             Err(err) => {
@@ -710,6 +927,13 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_remove_row(move |id| {
             let tab = state.lock().unwrap().tab;
             let id_str = id.to_string();
+            let install_location = {
+                let st = state.lock().unwrap();
+                st.all_apps
+                    .iter()
+                    .find(|app| app.id == id_str)
+                    .and_then(|app| app.install_location.clone())
+            };
             let ui_weak = ui_weak.clone();
             let state_clone = state.clone();
             if let Some(ui) = ui_weak.upgrade() {
@@ -718,30 +942,59 @@ fn main() -> Result<(), slint::PlatformError> {
             std::thread::spawn(move || {
                 let res: Result<String, String> = match tab {
                     1 => {
-                        let apps = commands::list_apps(Some(false));
-                        if let Some(app) = apps.iter().find(|a| a.id == id_str) {
-                            let res = uninstall::run(
-                                app,
-                                &apps,
-                                &models::UninstallOptions::default(),
-                                |_| {},
-                            );
-                            Ok(format!(
-                                "{} kaldırıldı (çıkış: {})",
-                                app.name,
-                                res.exit_code.unwrap_or(0)
-                            ))
-                        } else {
-                            Err("Uygulama bulunamadı.".into())
+                        let cfg = settings::load();
+                        if cfg.close_running_apps
+                            && let Some(folder) = install_location.as_deref()
+                        {
+                            for process in silgi_lib::core::processes::processes_in_folder(folder) {
+                                let _ = commands::close_app_process(process.pid);
+                            }
+                        }
+                        let options = models::UninstallOptions {
+                            quiet: cfg.quiet_by_default,
+                            create_restore_point: cfg.create_restore_point,
+                            scan_leftovers: cfg.scan_leftovers,
+                            remove_leftovers: cfg.scan_leftovers && cfg.quarantine_leftovers,
+                            purge_leftovers: false,
+                            deep_registry_scan: cfg.deep_registry_scan,
+                        };
+                        match commands::uninstall_app_sync(id_str.clone(), options) {
+                            Ok(result)
+                                if matches!(result.status.as_str(), "success" | "partial") =>
+                            {
+                                Ok(result.message)
+                            }
+                            Ok(result) => Err(result.message),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    2 => {
+                        let (app, item) = {
+                            let st = state_clone.lock().unwrap();
+                            (
+                                st.leftover_apps.get(&id_str).cloned(),
+                                st.leftover_items.get(&id_str).cloned(),
+                            )
+                        };
+                        match (app, item) {
+                            (Some(app), Some(item)) => quarantine::quarantine(&app, &[item])
+                                .map(|session| {
+                                    format!(
+                                        "{} öğe karantinaya alındı (oturum {}).",
+                                        session.item_count, session.id
+                                    )
+                                })
+                                .map_err(|e| e.to_string()),
+                            _ => Err("Kalıntı kaydı artık mevcut değil.".into()),
                         }
                     }
                     6 => commands::uninstall_update(id_str.clone())
                         .map(|_| format!("{id_str} kaldırıldı.")),
-                    7 => inventory::extensions::remove_extension(&id_str)
-                        .map(|_| "Uzantı silindi.".into())
-                        .map_err(|e| e.to_string()),
+                    7 => {
+                        commands::remove_extension(id_str.clone()).map(|_| "Uzantı silindi.".into())
+                    }
                     8 => {
-                        if let Some((mgr, name)) = id_str.split_once('|') {
+                        if let Some((mgr, name)) = id_str.split_once(':') {
                             commands::uninstall_package(mgr.to_string(), name.to_string())
                                 .map(|_| format!("{name} kaldırıldı."))
                         } else {
@@ -759,7 +1012,17 @@ fn main() -> Result<(), slint::PlatformError> {
                             Ok(msg) => {
                                 let mut st = state_clone.lock().unwrap();
                                 st.all_rows.retain(|r| r.id.as_str() != id_str);
+                                if tab == 1 {
+                                    st.all_apps.retain(|app| app.id != id_str);
+                                }
+                                st.leftover_apps.remove(&id_str);
+                                st.leftover_items.remove(&id_str);
                                 ui.set_rows(filter_rows(&st.all_rows, &st.query));
+                                if tab == 1 {
+                                    ui.set_stat_total_apps(SharedString::from(
+                                        st.all_apps.len().to_string(),
+                                    ));
+                                }
                                 ui.set_status_text(SharedString::from(msg));
                             }
                             Err(err) => {

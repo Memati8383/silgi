@@ -107,7 +107,7 @@ fn cmd_scan(query: &str) {
         eprintln!("Uygulama bulunamadı: {query}");
         std::process::exit(2);
     };
-    let items = silgi_lib::core::junk::scan_leftovers(app, &apps);
+    let items = silgi_lib::core::junk::scan_leftovers(app, &apps, cfg.deep_registry_scan);
     println!("{} için {} kalıntı:", app.name, items.len());
     for item in items {
         println!(
@@ -168,6 +168,7 @@ fn cmd_uninstall(
         scan_leftovers: !keep_leftovers,
         remove_leftovers: clean || purge,
         purge_leftovers: purge,
+        deep_registry_scan: cfg.deep_registry_scan,
     };
     let result = uninstall::run(&app, &apps, &options, |event| {
         print!("\r[{:>3.0}%] {:<70}", event.percent * 100.0, event.message);

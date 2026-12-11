@@ -338,7 +338,7 @@ fn scan_shortcuts(scanner: &mut Scanner) {
     }
 }
 
-fn scan_registry(scanner: &mut Scanner) {
+fn scan_registry(scanner: &mut Scanner, deep: bool) {
     let product_tokens = name_patterns(scanner.app);
     let publisher_tokens = publisher_patterns(scanner.app);
     if product_tokens.is_empty() && publisher_tokens.is_empty() {
@@ -379,26 +379,8 @@ fn scan_registry(scanner: &mut Scanner) {
             }
             // Publisher-only matches are shared by other products; only keep
             // them when this publisher has a single installed application.
-            if publisher_match && !product_match {
-                let same_publisher = scanner
-                    .all_apps
-                    .iter()
-                    .filter(|app| {
-                        app.id != scanner.app.id
-                            && app
-                                .publisher
-                                .as_deref()
-                                .map(|p| {
-                                    publisher_tokens
-                                        .iter()
-                                        .any(|token| p.to_ascii_lowercase().contains(token))
-                                })
-                                .unwrap_or(false)
-                    })
-                    .count();
-                if same_publisher > 0 {
-                    continue;
-                }
+            if publisher_match && !product_match && publisher_shared(scanner, &publisher_tokens) {
+                continue;
             }
             let path = format!("{label}\\{key}");
             scanner.add(
@@ -414,7 +396,70 @@ fn scan_registry(scanner: &mut Scanner) {
                 Confidence::Medium,
                 "A software registry key that matches the product or publisher",
             );
+            if deep && (product_match || publisher_match) {
+                scan_registry_children(
+                    scanner,
+                    &root,
+                    &key,
+                    label,
+                    &product_tokens,
+                    &publisher_tokens,
+                );
+            }
         }
+    }
+}
+
+/// True when another installed application shares the publisher. A publisher
+/// key is not safe to delete in that case, and neither are its children.
+fn publisher_shared(scanner: &Scanner, publisher_tokens: &[String]) -> bool {
+    scanner
+        .all_apps
+        .iter()
+        .filter(|app| app.id != scanner.app.id)
+        .any(|app| {
+            app.publisher
+                .as_deref()
+                .map(|publisher| {
+                    let lower = publisher.to_ascii_lowercase();
+                    publisher_tokens.iter().any(|token| lower.contains(token))
+                })
+                .unwrap_or(false)
+        })
+}
+
+/// Deep mode: `Software\Vendor\Product`. Only children whose own name matches
+/// the product are added, so an unrelated configuration key under a matched
+/// vendor folder stays untouched.
+fn scan_registry_children(
+    scanner: &mut Scanner,
+    root: &winreg::RegKey,
+    vendor: &str,
+    label: &str,
+    product_tokens: &[String],
+    publisher_tokens: &[String],
+) {
+    let vendor_is_product = matches_pattern(vendor, product_tokens);
+    if !vendor_is_product && publisher_shared(scanner, publisher_tokens) {
+        return;
+    }
+    let Ok(vendor_key) = root.open_subkey(vendor) else {
+        return;
+    };
+    for child in vendor_key.enum_keys().flatten() {
+        if !matches_pattern(&child, product_tokens) {
+            continue;
+        }
+        let path = format!("{label}\\{vendor}\\{child}");
+        scanner.add(
+            JunkKind::RegKey,
+            path.clone(),
+            path,
+            None,
+            "registry_deep_product",
+            Confidence::Medium,
+            "A product subkey below the vendor's software registry folder",
+        );
     }
 }
 
@@ -661,7 +706,7 @@ fn scan_appcompat(scanner: &mut Scanner) {
     }
 }
 
-pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
+pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry], deep_registry: bool) -> Vec<JunkItem> {
     // Service and scheduled-task enumeration each start a PowerShell process
     // and take seconds. They are independent, so they run alongside the local
     // filesystem and registry checks instead of blocking them.
@@ -680,7 +725,7 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry]) -> Vec<JunkItem> {
         let mut scanner = Scanner::new(app, all_apps);
         scan_install_location(&mut scanner);
         scan_shortcuts(&mut scanner);
-        scan_registry(&mut scanner);
+        scan_registry(&mut scanner, deep_registry);
         scan_startup(&mut scanner);
         scan_prefetch(&mut scanner);
         scan_data_folders(&mut scanner);

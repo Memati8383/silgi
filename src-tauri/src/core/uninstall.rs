@@ -106,7 +106,7 @@ pub fn build_plan(app: &AppEntry, all_apps: &[AppEntry], settings: &Settings) ->
     }
 
     let leftovers = if settings.scan_leftovers {
-        junk::scan_leftovers(app, all_apps)
+        junk::scan_leftovers(app, all_apps, settings.deep_registry_scan)
     } else {
         Vec::new()
     };
@@ -291,6 +291,7 @@ where
             match run_store_removal(app) {
                 Ok(output) => command_output.push_str(&output),
                 Err(error) => {
+                    result.status = "failed".into();
                     result.message = error.to_string();
                     emit_progress(
                         &emit,
@@ -308,12 +309,31 @@ where
         UninstallMethod::Steam => {
             let id = steam_app_id(app).unwrap_or_default();
             let url = format!("steam://uninstall/{id}");
-            let _ = crate::core::util::open_url(&url);
-            result.status = "success".into();
-            result.message =
-                "Steam was asked to uninstall the game. Complete the removal in Steam.".into();
-            result.removed_entry = true;
-            emit_progress(&emit, &app.id, "done", &result.message, 1.0, true, None);
+            // Handing the request to Steam is only a success if Steam actually
+            // accepted the URL; otherwise the game is still installed and the
+            // UI must not drop the row.
+            match crate::core::util::open_url(&url) {
+                Ok(()) => {
+                    result.status = "success".into();
+                    result.message =
+                        "Steam kaldırma isteği gönderildi. İşlemi Steam üzerinden tamamlayın."
+                            .into();
+                    result.removed_entry = true;
+                }
+                Err(error) => {
+                    result.status = "failed".into();
+                    result.message = format!("Steam kaldırma isteği açılamadı: {error}");
+                }
+            }
+            emit_progress(
+                &emit,
+                &app.id,
+                "done",
+                &result.message,
+                1.0,
+                true,
+                (result.status == "failed").then(|| result.message.clone()),
+            );
             return result;
         }
         UninstallMethod::WindowsFeature => {
@@ -329,6 +349,7 @@ where
             match run_feature_removal(app) {
                 Ok(output) => command_output.push_str(&output),
                 Err(error) => {
+                    result.status = "failed".into();
                     result.message = error.to_string();
                     emit_progress(
                         &emit,
@@ -354,7 +375,15 @@ where
             if kb.is_empty() || !kb.chars().all(|c| c.is_ascii_digit()) {
                 result.status = "failed".to_string();
                 result.message = format!("Invalid KB identifier: {}", app.name);
-                emit_progress(&emit, &app.id, "done", &result.message, 1.0, true, Some(result.message.clone()));
+                emit_progress(
+                    &emit,
+                    &app.id,
+                    "done",
+                    &result.message,
+                    1.0,
+                    true,
+                    Some(result.message.clone()),
+                );
                 return result;
             }
             let command = format!("wusa.exe /uninstall /kb:{kb} /quiet /norestart");
@@ -392,7 +421,7 @@ where
             result.message =
                 "No uninstaller is registered. Use force cleanup after reviewing leftovers.".into();
             result.leftovers = if options.scan_leftovers {
-                junk::scan_leftovers(app, all_apps)
+                junk::scan_leftovers(app, all_apps, options.deep_registry_scan)
             } else {
                 Vec::new()
             };
@@ -474,7 +503,7 @@ where
             false,
             None,
         );
-        let mut items = junk::scan_leftovers(app, all_apps);
+        let mut items = junk::scan_leftovers(app, all_apps, options.deep_registry_scan);
         if !removed && let Some(path) = app.registry_path.as_deref() {
             items.push(JunkItem {
                 id: format!("junk:{}", short_hash(&format!("{}|uninstall-key", app.id))),

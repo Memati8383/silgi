@@ -81,7 +81,7 @@ fn main() {
 
     if let Some(app) = all.iter().find(|app| app.name == "Silgi Test App") {
         let leftovers = timed("scan_leftovers", || {
-            silgi_lib::core::junk::scan_leftovers(app, &all)
+            silgi_lib::core::junk::scan_leftovers(app, &all, true)
         });
         println!("  leftover items: {}", leftovers.len());
     }

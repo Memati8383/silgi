@@ -49,7 +49,7 @@ pub fn save_settings(next: Settings) -> Result<Settings, String> {
 pub fn list_apps(force: Option<bool>) -> Vec<AppEntry> {
     let cfg = settings::load();
     let mut apps = inventory::list_apps_cached(&cfg, force.unwrap_or(false));
-    if !cfg.include_hidden {
+    if !cfg.include_hidden && !cfg.show_system_apps {
         apps.retain(|app| !app.is_hidden);
     }
     apps
@@ -58,7 +58,7 @@ pub fn list_apps(force: Option<bool>) -> Vec<AppEntry> {
 pub fn scan_leftovers(app_id: String) -> Result<Vec<JunkItem>, String> {
     let cfg = settings::load();
     let (app, apps) = find_app(&app_id, &cfg)?;
-    Ok(junk::scan_leftovers(&app, &apps))
+    Ok(junk::scan_leftovers(&app, &apps, cfg.deep_registry_scan))
 }
 
 pub fn plan_uninstall(app_id: String) -> Result<UninstallPlan, String> {
@@ -77,13 +77,10 @@ pub async fn uninstall_app(
     let app_name = app.name.clone();
     let publisher = app.publisher.clone();
     tracing::info!(app = %app_name, id = %app_id, "uninstall started");
-    let result = tokio::task::spawn_blocking(move || {
-        uninstall::run(&app, &all_apps, &options, |_event| {
-            
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())?;
+    let result =
+        tokio::task::spawn_blocking(move || uninstall::run(&app, &all_apps, &options, |_event| {}))
+            .await
+            .map_err(|error| error.to_string())?;
 
     tracing::info!(
         app = %app_name,
@@ -118,8 +115,59 @@ pub async fn uninstall_app(
     cache::invalidate("startup");
     cache::invalidate("packages");
     cache::invalidate("updates");
-    
+
     Ok(result)
+}
+
+/// Blocking counterpart of [`uninstall_app`] for the Slint UI. Records the
+/// history entry and invalidates the same caches, so the UI never has to
+/// reimplement (and forget) those side effects.
+pub fn uninstall_app_sync(
+    app_id: String,
+    options: UninstallOptions,
+) -> Result<UninstallResult, String> {
+    let cfg = settings::load();
+    let (app, apps) = find_app(&app_id, &cfg)?;
+    let app_name = app.name.clone();
+    let publisher = app.publisher.clone();
+    let result = uninstall::run(&app, &apps, &options, |_event| {});
+    record_uninstall(&app_name, publisher, &result);
+    Ok(result)
+}
+
+fn record_uninstall(app_name: &str, publisher: Option<String>, result: &UninstallResult) {
+    tracing::info!(
+        app = %app_name,
+        status = %result.status,
+        exit = result.exit_code.unwrap_or(-1),
+        leftovers = result.leftovers.len(),
+        "uninstall finished"
+    );
+    let entry = HistoryEntry {
+        id: format!("history:{}", uuid::Uuid::new_v4()),
+        app_id: result.app_id.clone(),
+        app_name: app_name.to_string(),
+        publisher,
+        created_at: util::now_iso(),
+        status: result.status.clone(),
+        item_count: result.leftovers.len(),
+        size_bytes: result
+            .leftovers
+            .iter()
+            .filter_map(|item| item.size_bytes)
+            .sum(),
+        quarantine_session: result.quarantine_session.clone(),
+        log: if result.log.trim().is_empty() {
+            None
+        } else {
+            Some(result.log.clone())
+        },
+    };
+    let _ = settings::add_history(entry);
+    inventory::invalidate_cache();
+    cache::invalidate("startup");
+    cache::invalidate("packages");
+    cache::invalidate("updates");
 }
 
 /// Build the removal plan for a set of applications in one pass so the UI can
@@ -166,24 +214,19 @@ pub async fn uninstall_batch(
     let total = app_ids.len();
     let mut results = Vec::with_capacity(total);
 
-    for (index, id) in app_ids.iter().enumerate() {
+    for id in &app_ids {
         let Some(app) = apps.iter().find(|app| app.id == *id).cloned() else {
             continue;
         };
         let app_name = app.name.clone();
         let publisher = app.publisher.clone();
-        let base = index as f64 / total as f64;
-
-        
 
         // Each app re-reads the inventory through find_app-free lookup, but the
         // cached list above is still valid within this batch run.
         let apps_for_run = apps.clone();
         let run_options = options.clone();
         let result = tokio::task::spawn_blocking(move || {
-            uninstall::run(&app, &apps_for_run, &run_options, |_event| {
-                
-            })
+            uninstall::run(&app, &apps_for_run, &run_options, |_event| {})
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -210,12 +253,6 @@ pub async fn uninstall_batch(
         };
         let _ = settings::add_history(entry);
 
-        let batch_error = if result.status == "failed" {
-            Some(result.message.clone())
-        } else {
-            None
-        };
-        
         results.push(result);
     }
 
@@ -250,7 +287,7 @@ pub fn force_clean(
 ) -> Result<crate::core::models::QuarantineSession, String> {
     let cfg = settings::load();
     let (app, apps) = find_app(&app_id, &cfg)?;
-    let mut items = junk::scan_leftovers(&app, &apps);
+    let mut items = junk::scan_leftovers(&app, &apps, cfg.deep_registry_scan);
 
     // The Uninstall registry entry itself is the strongest leftover of all.
     if let Some(registry_path) = app.registry_path.as_deref()
@@ -317,7 +354,7 @@ fn resolve_leftovers(
     let cfg = settings::load();
     match find_app(app_id, &cfg) {
         Ok((app, apps)) => {
-            let verified = junk::scan_leftovers(&app, &apps)
+            let verified = junk::scan_leftovers(&app, &apps, cfg.deep_registry_scan)
                 .into_iter()
                 .filter(|item| requested.contains(&item.id) && !item.protected)
                 .collect();
@@ -446,9 +483,22 @@ pub fn uninstall_update(kb: String) -> Result<String, String> {
         std::time::Duration::from_secs(900),
     )
     .map_err(|error| error.to_string())?;
-    let mut log = outcome.output;
     if outcome.timed_out {
-        log.push_str("\nKomut zaman aşımına uğradı.");
+        return Err(format!(
+            "Güncelleme kaldırma zaman aşımına uğradı.\n{}",
+            outcome.output
+        ));
+    }
+    // 3010 means "success, reboot required"; everything else is a failure.
+    if !matches!(outcome.exit_code, 0 | 3010) {
+        return Err(format!(
+            "Güncelleme kaldırılamadı (çıkış kodu {}).\n{}",
+            outcome.exit_code, outcome.output
+        ));
+    }
+    let mut log = outcome.output;
+    if outcome.exit_code == 3010 {
+        log.push_str("\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.");
     }
     cache::invalidate("updates");
     Ok(log)
@@ -506,15 +556,30 @@ pub fn uninstall_package(manager: String, name: String) -> Result<String, String
     let command = match manager.to_ascii_lowercase().as_str() {
         "scoop" => format!("scoop uninstall \"{name}\""),
         "chocolatey" | "choco" => format!("choco uninstall \"{name}\" -y"),
-        "winget" => format!("winget uninstall --name \"{name}\" --silent --accept-source-agreements"),
+        // Winget package ids are case-sensitive but never contain spaces.
+        "winget" => {
+            format!("winget uninstall --id \"{name}\" --exact --silent --accept-source-agreements")
+        }
         other => return Err(format!("bilinmeyen paket yöneticisi: {other}")),
     };
     let outcome =
         util::run_command_line(&command, None, false, std::time::Duration::from_secs(900))
             .map_err(|error| error.to_string())?;
-    let mut log = outcome.output;
     if outcome.timed_out {
-        log.push_str("\nKomut zaman aşımına uğradı.");
+        return Err(format!(
+            "Paket kaldırma zaman aşımına uğradı.\n{}",
+            outcome.output
+        ));
+    }
+    if !matches!(outcome.exit_code, 0 | 3010) {
+        return Err(format!(
+            "Paket kaldırılamadı (çıkış kodu {}).\n{}",
+            outcome.exit_code, outcome.output
+        ));
+    }
+    let mut log = outcome.output;
+    if outcome.exit_code == 3010 {
+        log.push_str("\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.");
     }
     cache::invalidate("packages");
     inventory::invalidate_cache();
@@ -665,7 +730,12 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
         return Err("unsupported export file extension".into());
     }
     let normalized = crate::core::util::normalize_for_compare(target);
-    for sys_env in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+    for sys_env in [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ] {
         if let Ok(dir) = std::env::var(sys_env)
             && !dir.is_empty()
             && crate::core::util::is_subpath(

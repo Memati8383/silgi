@@ -34,6 +34,8 @@ component NavItem inherits Rectangle {
     background: active ? #232A3B : (ta.has-hover ? #1B202E : transparent);
     border-width: active ? 1px : 0px;
     border-color: #334155;
+    accessible-role: button;
+    accessible-label: root.label;
 
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -107,7 +109,7 @@ component StatCard inherits Rectangle {
         }
         if root.loading: Rectangle {
             height: 20px;
-            width: 72px;
+            width: 60%;
             border-radius: 6px;
             background: #232836;
         }
@@ -158,6 +160,7 @@ export component AppWindow inherits Window {
 
     // Settings properties
     in property <bool> is-admin: false;
+    in property <string> app-version: "0.1.0";
     in-out property <int> cfg-quarantine-days: 30;
     in-out property <bool> cfg-restore-point: true;
     in-out property <bool> cfg-quarantine-leftovers: true;
@@ -170,6 +173,14 @@ export component AppWindow inherits Window {
     in-out property <bool> cfg-compact-list: false;
     in-out property <bool> cfg-auto-refresh: true;
 
+    // Confirmation overlay state; the backend is never asked to delete
+    // anything until the user confirms here.
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-id: "";
+    in-out property <string> confirm-action: "remove";
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-message: "";
+
     callback tab-changed(int);
     callback filter-changed(int);
     callback search-changed(string);
@@ -179,14 +190,56 @@ export component AppWindow inherits Window {
     callback open-folder(string);
     callback open-url(string);
     callback relaunch-elevated();
-    callback save-settings(int, bool, bool, string);
+    callback save-settings(int, bool, bool, bool, string, bool, bool, bool, bool, bool, bool);
     callback clear-history-clicked();
     callback clear-cache-clicked();
+
+    function persist-settings() {
+        root.save-settings(
+            root.cfg-quarantine-days,
+            root.cfg-restore-point,
+            root.cfg-auto-scan-leftovers,
+            root.cfg-quarantine-leftovers,
+            root.cfg-language,
+            root.cfg-deep-registry-scan,
+            root.cfg-confirm-before-delete,
+            root.cfg-close-running-apps,
+            root.cfg-show-system-apps,
+            root.cfg-compact-list,
+            root.cfg-auto-refresh,
+        );
+    }
+
+    function ask-remove(id: string, title: string, action: string, label: string) {
+        if root.cfg-confirm-before-delete {
+            root.confirm-id = id;
+            root.confirm-action = action;
+            root.confirm-title = label;
+            root.confirm-message = action == "clear-history"
+                ? "Tüm işlem geçmişi kalıcı olarak silinecek. Bu işlem geri alınamaz."
+                : title + " için " + label + " işlemi uygulanacak.";
+            root.confirm-open = true;
+        } else if action == "clear-history" {
+            root.clear-history-clicked();
+        } else {
+            root.remove-row(id);
+        }
+    }
+
+    // Periodic refresh of the inventory views; the Settings switch controls
+    // it and it pauses while a load is already running. Only the cheap
+    // inventory tabs participate: the leftover scanner runs PowerShell and
+    // registry scans and must not fire on a timer.
+    Timer {
+        interval: 90s;
+        running: root.cfg-auto-refresh && (root.active-tab == 0 || root.active-tab == 1) && !root.is-loading;
+        triggered => { root.refresh-clicked(); }
+    }
 
     HorizontalLayout {
         // Sidebar
         Rectangle {
-            width: root.sidebar-collapsed ? 64px : 232px;
+            width: root.sidebar-collapsed ? 72px : 232px;
             background: #13161F;
             animate width { duration: 180ms; easing: ease-in-out; }
 
@@ -197,7 +250,10 @@ export component AppWindow inherits Window {
                 background: #232836;
             }
 
-            VerticalLayout {
+            // The sidebar holds 13 navigation entries plus the elevation badge;
+            // at the 600 px minimum height that overflows, so it scrolls.
+            ScrollView {
+                VerticalLayout {
                 padding: 16px;
                 spacing: 4px;
 
@@ -226,7 +282,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if !root.sidebar-collapsed: Text { text: "KİTAPLIK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                if !root.sidebar-collapsed: Text { text: "KİTAPLIK"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Anasayfa"; icon: @image-url("icons/home.svg"); active: root.active-tab == 0; clicked => { root.active-tab = 0; root.tab-changed(0); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Uygulamalar"; icon: @image-url("icons/apps.svg"); count-badge: root.stat-total-apps; active: root.active-tab == 1; clicked => { root.active-tab = 1; root.tab-changed(1); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Kalıntılar"; icon: @image-url("icons/leftovers.svg"); active: root.active-tab == 2; clicked => { root.active-tab = 2; root.tab-changed(2); } }
@@ -234,14 +290,14 @@ export component AppWindow inherits Window {
                 NavItem { collapsed: root.sidebar-collapsed; label: "Başlangıç"; icon: @image-url("icons/startup.svg"); active: root.active-tab == 4; clicked => { root.active-tab = 4; root.tab-changed(4); } }
 
                 Rectangle { height: 8px; }
-                if !root.sidebar-collapsed: Text { text: "SİSTEM"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                if !root.sidebar-collapsed: Text { text: "SİSTEM"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Windows özellikleri"; icon: @image-url("icons/features.svg"); active: root.active-tab == 5; clicked => { root.active-tab = 5; root.tab-changed(5); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Güncellemeler"; icon: @image-url("icons/updates.svg"); active: root.active-tab == 6; clicked => { root.active-tab = 6; root.tab-changed(6); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Tarayıcı uzantıları"; icon: @image-url("icons/extensions.svg"); active: root.active-tab == 7; clicked => { root.active-tab = 7; root.tab-changed(7); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Paket yöneticileri"; icon: @image-url("icons/packages.svg"); active: root.active-tab == 8; clicked => { root.active-tab = 8; root.tab-changed(8); } }
 
                 Rectangle { height: 8px; }
-                if !root.sidebar-collapsed: Text { text: "GÜVENLİK"; color: #64748B; font-size: 10.5px; font-weight: 600; }
+                if !root.sidebar-collapsed: Text { text: "GÜVENLİK"; color: #94A3B8; font-size: 10.5px; font-weight: 600; }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Karantina"; icon: @image-url("icons/quarantine.svg"); active: root.active-tab == 9; clicked => { root.active-tab = 9; root.tab-changed(9); } }
                 NavItem { collapsed: root.sidebar-collapsed; label: "Geçmiş"; icon: @image-url("icons/history.svg"); active: root.active-tab == 10; clicked => { root.active-tab = 10; root.tab-changed(10); } }
 
@@ -283,6 +339,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                }
             }
         }
 
@@ -302,6 +359,8 @@ export component AppWindow inherits Window {
                     background: sidebar-toggle-ta.has-hover ? #1E2433 : #171B26;
                     border-width: 1px;
                     border-color: #272E3F;
+                    accessible-role: button;
+                    accessible-label: root.sidebar-collapsed ? "Kenar çubuğunu genişlet" : "Kenar çubuğunu daralt";
                     y: (parent.height - self.height) / 2;
                     sidebar-toggle-ta := TouchArea {
                         clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
@@ -330,7 +389,7 @@ export component AppWindow inherits Window {
                         font-size: 12.5px;
                     }
                 }
-                Button {
+                if root.active-tab != 11 && root.active-tab != 12: Button {
                     height: 30px;
                     text: root.is-loading ? "Yükleniyor..." : "Yenile";
                     enabled: !root.is-loading;
@@ -338,13 +397,13 @@ export component AppWindow inherits Window {
                 }
                 Rectangle {
                     height: 26px;
-                    width: 56px;
+                    min-width: 56px;
                     border-radius: 6px;
                     background: #171A23;
                     border-width: 1px;
                     border-color: #252A38;
                     Text {
-                        text: "v0.1.0";
+                        text: "v" + root.app-version;
                         color: #94A3B8;
                         font-size: 11px;
                         horizontal-alignment: center;
@@ -362,7 +421,9 @@ export component AppWindow inherits Window {
                 StatCard { horizontal-stretch: 1; label: root.active-tab == 0 ? "Tarayıcı uzantısı" : "Taşınabilir"; value: root.active-tab == 0 ? root.stat-extensions : root.stat-portable-apps; loading: root.is-loading; }
             }
 
-            // Dashboard 2-column summary on Anasayfa
+            // Dashboard 3-card summary on Anasayfa. It is hidden on short
+            // windows (the declared minimum is 900×600): leaving it in leaves
+            // the history list below with no usable height.
             if root.active-tab == 0: HorizontalLayout {
                 spacing: 12px;
                 Rectangle {
@@ -437,26 +498,42 @@ export component AppWindow inherits Window {
                         HorizontalLayout { Text { text: "Karantina oturumları"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-quarantine; color: #F8FAFC; font-size: 12.5px; font-weight: 600; } }
                         HorizontalLayout { Text { text: "Geçmiş kayıtları"; color: #94A3B8; font-size: 12.5px; horizontal-stretch: 1; } Text { text: root.stat-history; color: #F8FAFC; font-size: 12.5px; font-weight: 600; } }
                         Rectangle { vertical-stretch: 1; }
-                        HorizontalLayout {
+                        VerticalLayout {
                             spacing: 8px;
-                            Button { text: "Uygulamalar"; clicked => { root.active-tab = 1; root.tab-changed(1); } }
-                            Button { text: "Başlangıç"; clicked => { root.active-tab = 4; root.tab-changed(4); } }
-                            Button { text: "Karantina"; clicked => { root.active-tab = 9; root.tab-changed(9); } }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button { horizontal-stretch: 1; text: "Uygulamalar"; clicked => { root.active-tab = 1; root.tab-changed(1); } }
+                                Button { horizontal-stretch: 1; text: "Başlangıç"; clicked => { root.active-tab = 4; root.tab-changed(4); } }
+                            }
+                            Button { horizontal-stretch: 1; text: "Karantina"; clicked => { root.active-tab = 9; root.tab-changed(9); } }
                         }
                     }
                 }
             }
 
-            // Search + Category Filter + Refresh
-            if root.active-tab != 0: HorizontalLayout {
-                spacing: 10px;
-                LineEdit {
-                    horizontal-stretch: 1;
-                    height: 36px;
-                    placeholder-text: "Ara...";
-                    text <=> root.search-query;
-                    edited(val) => { root.search-changed(val); }
+            // Search + Category Filter + Refresh. The chips get their own row:
+            // search, six chips and refresh in one row overflowed the whole main
+            // column at the 900 px minimum width.
+            if root.active-tab >= 1 && root.active-tab <= 10: VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        placeholder-text: "Ara...";
+                        text <=> root.search-query;
+                        edited(val) => { root.search-changed(val); }
+                    }
+                    Button {
+                        height: 36px;
+                        text: root.is-loading ? "Yükleniyor..." : "Yenile";
+                        enabled: !root.is-loading;
+                        clicked => { root.refresh-clicked(); }
+                    }
                 }
+
                 if root.active-tab == 1: HorizontalLayout {
                     spacing: 6px;
                     for f[fidx] in ["Tümü", "Masaüstü", "Store", "Oyunlar", "Paketler", "Taşınabilir"]: Rectangle {
@@ -465,6 +542,9 @@ export component AppWindow inherits Window {
                         background: root.app-filter == fidx ? #2563EB : #171A23;
                         border-width: 1px;
                         border-color: root.app-filter == fidx ? #3B82F6 : #252A38;
+                        accessible-role: button;
+                        accessible-label: f;
+                        accessible-checked: root.app-filter == fidx;
                         TouchArea {
                             clicked => {
                                 root.app-filter = fidx;
@@ -482,17 +562,12 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                }
-                Button {
-                    height: 36px;
-                    text: root.is-loading ? "Yükleniyor..." : "Yenile";
-                    enabled: !root.is-loading;
-                    clicked => { root.refresh-clicked(); }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
 
             // Elevation banner
-            if !root.is-elevated: Rectangle {
+            if !root.is-elevated && root.active-tab != 11 && root.active-tab != 12: Rectangle {
                 height: 38px;
                 border-radius: 8px;
                 background: #2C2314;
@@ -507,6 +582,7 @@ export component AppWindow inherits Window {
                         font-size: 12px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
+                        overflow: elide;
                     }
                     TouchArea {
                         width: 180px;
@@ -560,7 +636,7 @@ export component AppWindow inherits Window {
                                 clicked => {
                                     if (root.cfg-quarantine-days > 1) {
                                         root.cfg-quarantine-days -= 1;
-                                        root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                        root.persist-settings();
                                     }
                                 }
                             }
@@ -576,8 +652,8 @@ export component AppWindow inherits Window {
                                 text: "+";
                                 width: 32px;
                                 clicked => {
-                                    root.cfg-quarantine-days += 1;
-                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                    root.cfg-quarantine-days = Math.min(root.cfg-quarantine-days + 1, 365);
+                                    root.persist-settings();
                                 }
                             }
                         }
@@ -590,10 +666,11 @@ export component AppWindow inherits Window {
                                 Text { text: "Kaldırma işlemi öncesinde otomatik geri yükleme noktası oluşturur."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Sistem geri yükleme noktası";
                                 checked: root.cfg-restore-point;
                                 toggled => {
                                     root.cfg-restore-point = self.checked;
-                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                    root.persist-settings();
                                 }
                             }
                         }
@@ -606,39 +683,11 @@ export component AppWindow inherits Window {
                                 Text { text: "Doğrudan silmek yerine geri yüklenebilir yedek oluşturur."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Kalıntıları karantinaya al";
                                 checked: root.cfg-quarantine-leftovers;
                                 toggled => {
                                     root.cfg-quarantine-leftovers = self.checked;
-                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    border-radius: 12px;
-                    background: #161922;
-                    border-width: 1px;
-                    border-color: #252A38;
-                    VerticalLayout {
-                        padding: 18px;
-                        spacing: 14px;
-                        Text { text: "Genel"; color: #F8FAFC; font-size: 15px; font-weight: 600; }
-
-                        HorizontalLayout {
-                            spacing: 12px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                Text { text: "Uygulama dili"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Arayüz metinleri için tercih edilen dil (tr / en)."; color: #94A3B8; font-size: 11.5px; }
-                            }
-                            Button {
-                                text: root.cfg-language == "en" ? "English" : "Türkçe";
-                                width: 96px;
-                                clicked => {
-                                    root.cfg-language = root.cfg-language == "en" ? "tr" : "en";
-                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                    root.persist-settings();
                                 }
                             }
                         }
@@ -663,8 +712,9 @@ export component AppWindow inherits Window {
                                 Text { text: "Program kaldırıldıktan hemen sonra artık dosya ve kayıtları tarar."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Kaldırma sonrası otomatik kalıntı tara";
                                 checked: root.cfg-auto-scan-leftovers;
-                                toggled => { root.cfg-auto-scan-leftovers = self.checked; }
+                                toggled => { root.cfg-auto-scan-leftovers = self.checked; root.persist-settings(); }
                             }
                         }
 
@@ -676,8 +726,9 @@ export component AppWindow inherits Window {
                                 Text { text: "HKLM ve HKCU altında daha kapsamlı kalıntı araması yapar."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Derin kayıt defteri taraması";
                                 checked: root.cfg-deep-registry-scan;
-                                toggled => { root.cfg-deep-registry-scan = self.checked; }
+                                toggled => { root.cfg-deep-registry-scan = self.checked; root.persist-settings(); }
                             }
                         }
 
@@ -689,8 +740,9 @@ export component AppWindow inherits Window {
                                 Text { text: "Kalıcı silme ve kaldırma işlemlerinden önce onay penceresi gösterir."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Silme öncesi onay iste";
                                 checked: root.cfg-confirm-before-delete;
-                                toggled => { root.cfg-confirm-before-delete = self.checked; }
+                                toggled => { root.cfg-confirm-before-delete = self.checked; root.persist-settings(); }
                             }
                         }
 
@@ -702,8 +754,9 @@ export component AppWindow inherits Window {
                                 Text { text: "Kaldırma sırasında açık olan hedef uygulama işlemlerini sonlandırır."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Çalışan uygulamaları otomatik kapat";
                                 checked: root.cfg-close-running-apps;
-                                toggled => { root.cfg-close-running-apps = self.checked; }
+                                toggled => { root.cfg-close-running-apps = self.checked; root.persist-settings(); }
                             }
                         }
                     }
@@ -727,8 +780,9 @@ export component AppWindow inherits Window {
                                 Text { text: "Windows bileşenlerini ve sistem paketlerini listede görünür kılar."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Sistem uygulamalarını göster";
                                 checked: root.cfg-show-system-apps;
-                                toggled => { root.cfg-show-system-apps = self.checked; }
+                                toggled => { root.cfg-show-system-apps = self.checked; root.persist-settings(); }
                             }
                         }
 
@@ -740,8 +794,9 @@ export component AppWindow inherits Window {
                                 Text { text: "Satır yüksekliğini azaltarak tek ekranda daha fazla öğe gösterir."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Sıkışık liste görünümü";
                                 checked: root.cfg-compact-list;
-                                toggled => { root.cfg-compact-list = self.checked; }
+                                toggled => { root.cfg-compact-list = self.checked; root.persist-settings(); }
                             }
                         }
 
@@ -749,12 +804,13 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Başlangıçta otomatik tara"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
-                                Text { text: "Uygulama açıldığında kurulu program listesini otomatik yeniler."; color: #94A3B8; font-size: 11.5px; }
+                                Text { text: "Otomatik yenile"; color: #F8FAFC; font-size: 13px; font-weight: 600; }
+                                Text { text: "Anasayfa ve Uygulamalar 90 saniyede bir yenilenir."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Switch {
+                                accessible-label: "Otomatik yenile";
                                 checked: root.cfg-auto-refresh;
-                                toggled => { root.cfg-auto-refresh = self.checked; }
+                                toggled => { root.cfg-auto-refresh = self.checked; root.persist-settings(); }
                             }
                         }
                     }
@@ -814,7 +870,7 @@ export component AppWindow inherits Window {
                                 Text { text: "Tarama önbelleğini veya işlem geçmişini temizleyin."; color: #94A3B8; font-size: 11.5px; }
                             }
                             Button { text: "Önbelleği Temizle"; clicked => { root.clear-cache-clicked(); } }
-                            Button { text: "Geçmişi Temizle"; clicked => { root.clear-history-clicked(); } }
+                            Button { text: "Geçmişi Temizle"; clicked => { root.ask-remove("", "Tüm işlem geçmişi kalıcı olarak silinecek.", "clear-history", "Geçmişi Temizle"); } }
                         }
 
                         HorizontalLayout {
@@ -838,7 +894,7 @@ export component AppWindow inherits Window {
                                     root.cfg-show-system-apps = false;
                                     root.cfg-compact-list = false;
                                     root.cfg-auto-refresh = true;
-                                    root.save-settings(root.cfg-quarantine-days, root.cfg-restore-point, root.cfg-quarantine-leftovers, root.cfg-language);
+                                    root.persist-settings();
                                 }
                             }
                         }
@@ -848,9 +904,11 @@ export component AppWindow inherits Window {
             }
 
             // Dedicated About View (tab 12)
-            if root.active-tab == 12: VerticalLayout {
+            if root.active-tab == 12: ScrollView {
                 vertical-stretch: 1;
+                VerticalLayout {
                 spacing: 12px;
+                padding-right: 6px;
 
                 Rectangle {
                     border-radius: 12px;
@@ -879,10 +937,10 @@ export component AppWindow inherits Window {
                                         background: #1E293B;
                                         border-width: 1px;
                                         border-color: #334155;
-                                        width: 56px;
+                                        min-width: 56px;
                                         height: 22px;
                                         Text {
-                                            text: "v0.1.0";
+                                            text: "v" + root.app-version;
                                             color: #93C5FD;
                                             font-size: 11px;
                                             font-weight: 600;
@@ -995,6 +1053,8 @@ export component AppWindow inherits Window {
                                             source: @image-url("icons/instagram.svg");
                                             width: 18px;
                                             height: 18px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
                                         }
                                     }
 
@@ -1050,6 +1110,8 @@ export component AppWindow inherits Window {
                                             source: @image-url("icons/github.svg");
                                             width: 18px;
                                             height: 18px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
                                         }
                                     }
 
@@ -1074,6 +1136,7 @@ export component AppWindow inherits Window {
                 }
 
                 Rectangle { vertical-stretch: 1; }
+                }
             }
 
             // List (all tabs except Settings & About)
@@ -1145,11 +1208,11 @@ export component AppWindow inherits Window {
 
                 if root.rows.length > 0: ListView {
                     for row in root.rows: Rectangle {
-                        height: 66px;
+                        height: root.cfg-compact-list ? 48px : 66px;
 
                         Rectangle {
                             y: 3px;
-                            height: 60px;
+                            height: root.cfg-compact-list ? 42px : 60px;
                             width: 100%;
                             border-radius: 10px;
                             background: row-ta.has-hover ? #1D2230 : #161922;
@@ -1235,12 +1298,13 @@ export component AppWindow inherits Window {
                                     text: row.date-text;
                                     color: #94A3B8;
                                     font-size: 12px;
-                                    width: 82px;
+                                    width: 108px;
                                     horizontal-alignment: right;
                                     vertical-alignment: center;
                                 }
 
                                 if row.has-toggle: Switch {
+                                    accessible-label: row.title;
                                     checked: row.enabled;
                                     toggled => { root.toggle-row(row.id, self.checked); }
                                 }
@@ -1254,7 +1318,14 @@ export component AppWindow inherits Window {
                                 if row.has-remove: Button {
                                     height: 30px;
                                     text: row.remove-label != "" ? row.remove-label : "Kaldır";
-                                    clicked => { root.remove-row(row.id); }
+                                    clicked => {
+                                        root.ask-remove(
+                                            row.id,
+                                            row.title,
+                                            "remove",
+                                            row.remove-label != "" ? row.remove-label : "Kaldır",
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1265,9 +1336,80 @@ export component AppWindow inherits Window {
             // Status bar
             Text {
                 text: root.status-text;
-                color: #94A3B8;
+                color: root.status-text.starts-with("Hata") ? #F87171 : #94A3B8;
                 font-size: 12px;
                 overflow: elide;
+            }
+        }
+    }
+
+    // Confirmation overlay. It is declared after the main layout so it paints
+    // on top of every tab, and the destructive callback is only invoked after
+    // the user presses the confirmation button.
+    if root.confirm-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000B8;
+        accessible-role: groupbox;
+        accessible-label: "Onay gerekli";
+
+        // Clicking the dimmed backdrop cancels.
+        TouchArea {
+            clicked => { root.confirm-open = false; }
+        }
+
+        Rectangle {
+            width: min(parent.width - 48px, 440px);
+            height: 180px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 12px;
+            background: #161922;
+            border-width: 1px;
+            border-color: #2E364A;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #000000AA;
+
+            // Absorb clicks so a click inside the dialog does not reach the
+            // backdrop and close it.
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+
+                Text {
+                    text: "Onay gerekli";
+                    color: #F8FAFC;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.confirm-message;
+                    color: #CBD5E1;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: "Vazgeç";
+                        clicked => { root.confirm-open = false; }
+                    }
+                    Button {
+                        text: root.confirm-title;
+                        clicked => {
+                            root.confirm-open = false;
+                            if root.confirm-action == "clear-history" {
+                                root.clear-history-clicked();
+                            } else {
+                                root.remove-row(root.confirm-id);
+                            }
+                        }
+                    }
+                }
             }
         }
     }

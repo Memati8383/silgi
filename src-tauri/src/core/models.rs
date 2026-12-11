@@ -204,6 +204,10 @@ pub struct UninstallOptions {
     /// Permanently delete approved leftovers instead of moving them to quarantine.
     /// This is irreversible and only applies when `remove_leftovers` is set.
     pub purge_leftovers: bool,
+    /// Also look one level deeper (`Software\Vendor\Product`) when scanning
+    /// for registry leftovers.
+    #[serde(default)]
+    pub deep_registry_scan: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -351,6 +355,34 @@ pub struct Settings {
     /// on startup instead of waiting for a manual prune.
     #[serde(default)]
     pub auto_prune_quarantine: bool,
+    /// Move approved leftovers to quarantine instead of permanently deleting
+    /// them. Reversible and therefore the safe default.
+    #[serde(default = "default_true")]
+    pub quarantine_leftovers: bool,
+    /// Show a confirmation dialog before any destructive action.
+    #[serde(default = "default_true")]
+    pub confirm_before_delete: bool,
+    /// Also look one level deeper (`Software\Vendor\Product`) when scanning
+    /// for registry leftovers. Off by default: the deeper keys are only
+    /// matched by product name, but a wrong match deletes more than a leaf.
+    #[serde(default)]
+    pub deep_registry_scan: bool,
+    /// Ask the uninstaller to close running target processes first.
+    #[serde(default)]
+    pub close_running_apps: bool,
+    /// Include Windows components and hidden system packages in the list.
+    #[serde(default)]
+    pub show_system_apps: bool,
+    /// Use the denser list layout.
+    #[serde(default)]
+    pub compact_list: bool,
+    /// Refresh the current inventory view periodically while the app runs.
+    #[serde(default)]
+    pub auto_refresh: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -368,6 +400,13 @@ impl Default for Settings {
             // Quarantined files are real bytes on disk and were meant to be a
             // safety net, not a second copy of every uninstalled program.
             auto_prune_quarantine: true,
+            quarantine_leftovers: true,
+            confirm_before_delete: true,
+            deep_registry_scan: false,
+            close_running_apps: false,
+            show_system_apps: false,
+            compact_list: false,
+            auto_refresh: false,
         }
     }
 }
