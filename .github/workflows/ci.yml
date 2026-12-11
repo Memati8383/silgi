@@ -38,3 +38,35 @@ jobs:
 
       - name: Build Slint UI and CLI (release)
         run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin silgi-slint --bin silgi-cli
+
+  # Real UI Automation run against the native Slint window. Kept on manual
+  # dispatch because it needs an interactive desktop session (a self-hosted
+  # runner with an unlocked desktop is the most reliable target).
+  gui-e2e:
+    name: GUI E2E (pywinauto / UI Automation)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install -r test/gui/requirements.txt
+
+      - name: Build Slint UI (debug)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --bin silgi-slint
+
+      - name: Run GUI tests
+        env:
+          SILGI_APP_PATH: src-tauri\target\debug\silgi-slint.exe
+        run: python -m pytest test/gui -v
