@@ -70,6 +70,27 @@ impl<'a> Scanner<'a> {
             _ => false,
         };
         if protected {
+            // Filesystem paths that fail the safety check are dropped entirely:
+            // listing `C:\Windows` as a "protected leftover" only invites the
+            // user to try. A protected registry key is listed but can never be
+            // selected, so the UI can explain why it is being kept.
+            if matches!(kind, JunkKind::RegKey | JunkKind::RegValue) {
+                self.items.push(JunkItem {
+                    id: format!(
+                        "junk:{}",
+                        short_hash(&format!("{}|{}|{}", self.app.id, kind as u8, path))
+                    ),
+                    kind,
+                    path,
+                    display_name,
+                    size_bytes,
+                    evidence: evidence.to_string(),
+                    confidence,
+                    selected: false,
+                    protected: true,
+                    reason: reason.to_string(),
+                });
+            }
             return;
         }
 
@@ -160,48 +181,140 @@ fn name_tokens(app: &AppEntry) -> Vec<String> {
     tokens
 }
 
+/// Legal-form words that carry no vendor identity. They are stripped only when
+/// they are a separate token: a plain `replace("Inc", "")` used to turn
+/// "Incredible Software" into "redible Software".
+const LEGAL_SUFFIXES: &[&str] = &[
+    "inc",
+    "inc.",
+    "llc",
+    "l.l.c.",
+    "ltd",
+    "ltd.",
+    "corp",
+    "corp.",
+    "corporation",
+    "co",
+    "co.",
+    "gmbh",
+    "ag",
+    "sa",
+    "s.a.",
+    "s.a.s.",
+    "sas",
+    "ab",
+    "oy",
+    "bv",
+    "nv",
+    "srl",
+    "s.r.l.",
+    "pty",
+    "limited",
+    "company",
+    "kg",
+    "kft",
+    "plc",
+];
+
+/// Words that describe a business rather than name it. A folder called
+/// "Software" or "Technologies" is shared by many products.
+const GENERIC_VENDOR_WORDS: &[&str] = &[
+    "microsoft",
+    "google",
+    "apple",
+    "publisher",
+    "software",
+    "systems",
+    "technologies",
+    "technology",
+    "studio",
+    "studios",
+    "labs",
+    "the",
+    "and",
+    "group",
+    "holdings",
+    "international",
+    "global",
+    "solutions",
+    "services",
+];
+
 fn publisher_tokens(app: &AppEntry) -> Vec<String> {
     let Some(publisher) = app.publisher.as_deref() else {
         return Vec::new();
     };
-    let cleaned = publisher
-        .replace("Inc.", "")
-        .replace("Inc", "")
-        .replace("LLC", "")
-        .replace("Ltd.", "")
-        .replace("Ltd", "")
-        .replace("Corporation", "")
-        .replace("Corp.", "")
-        .trim()
-        .to_string();
-    let mut result = Vec::new();
-    for part in cleaned.split([' ', ',', '.']) {
-        let part = part.trim().to_ascii_lowercase();
-        if part.len() >= 4
-            && !matches!(
-                part.as_str(),
-                "microsoft"
-                    | "google"
-                    | "apple"
-                    | "publisher"
-                    | "software"
-                    | "systems"
-                    | "technologies"
-                    | "technology"
-                    | "studio"
-                    | "studios"
-                    | "labs"
-                    | "limited"
-                    | "company"
-            )
+    let mut result: Vec<String> = Vec::new();
+    for part in publisher
+        .split([' ', ',', '.', '(', ')', '-', '_', '/', '&'])
+        .map(|value| value.trim().to_ascii_lowercase())
+    {
+        if part.len() < 4
+            || LEGAL_SUFFIXES.contains(&part.as_str())
+            || GENERIC_VENDOR_WORDS.contains(&part.as_str())
         {
+            continue;
+        }
+        if !result.contains(&part) {
             result.push(part);
         }
     }
-    if !cleaned.trim().is_empty() {
-        result.push(cleaned.trim().to_ascii_lowercase());
+    // A multi-word publisher ("Some Vendor") is itself a useful pattern, but
+    // it must not reintroduce a legal suffix or a generic word.
+    let full = publisher
+        .split([' ', ',', '.', '(', ')', '-', '_', '/', '&'])
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| {
+            !value.is_empty()
+                && !LEGAL_SUFFIXES.contains(&value.as_str())
+                && !GENERIC_VENDOR_WORDS.contains(&value.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if full.len() >= 4 && full.contains(' ') && !result.contains(&full) {
+        result.push(full);
     }
     result
+}
+
+/// Folder names under AppData/ProgramData that belong to a vendor or to
+/// Windows itself. They are shared by every product from that vendor, so a
+/// single product uninstall must never offer them as a leftover.
+const SHARED_DATA_FOLDERS: &[&str] = &[
+    "microsoft",
+    "windows",
+    "google",
+    "adobe",
+    "apple",
+    "nvidia",
+    "intel",
+    "mozilla",
+    "oracle",
+    "jetbrains",
+    "unity",
+    "epicgames",
+    "ubisoft",
+    "steam",
+    "gogcom",
+    "electronicarts",
+    "battlenet",
+    "blizzardentertainment",
+    "riotgames",
+    "commonfiles",
+    "packages",
+    "temp",
+    "cache",
+    "crashdumps",
+    "programs",
+    "connecteddevicesplatform",
+    "d3dscache",
+    "microsoftcorporation",
+    "microsoftcorp",
+];
+
+fn is_shared_data_folder(name: &str) -> bool {
+    let compacted = compact(name);
+    SHARED_DATA_FOLDERS.contains(&compacted.as_str())
 }
 
 fn compact(value: &str) -> String {
@@ -300,7 +413,7 @@ fn scan_install_location(scanner: &mut Scanner) {
         Some(size),
         "install_location",
         Confidence::High,
-        "The application's registered install folder",
+        "Uygulamanın kayıtlı kurulum klasörü",
     );
 }
 
@@ -344,8 +457,10 @@ fn scan_shortcuts(scanner: &mut Scanner) {
                     .unwrap_or_else(|| path.to_string_lossy().to_string()),
                 None,
                 "shortcut_target",
-                Confidence::High,
-                "A shortcut that points into the install folder",
+                // A filename match alone is weak evidence; a shortcut is never
+                // pre-selected for quarantine.
+                Confidence::Medium,
+                "Kurulum klasörünü işaret eden kısayol",
             );
         }
     }
@@ -407,7 +522,7 @@ fn scan_registry(scanner: &mut Scanner, deep: bool) {
                     "registry_publisher"
                 },
                 Confidence::Medium,
-                "A software registry key that matches the product or publisher",
+                "Ürün veya yayıncı adıyla eşleşen yazılım kayıt anahtarı",
             );
             if deep && (product_match || publisher_match) {
                 scan_registry_children(
@@ -448,7 +563,7 @@ fn scan_registry(scanner: &mut Scanner, deep: bool) {
                         None,
                         "known_vendor_product",
                         Confidence::Medium,
-                        "A product subkey below a known vendor registry root",
+                        "Bilinen yayıncı kayıt kökü altındaki ürün alt anahtarı",
                     );
                 }
             }
@@ -504,7 +619,7 @@ fn scan_registry_children(
             None,
             "registry_deep_product",
             Confidence::Medium,
-            "A product subkey below the vendor's software registry folder",
+            "Yayıncının yazılım kayıt klasörü altındaki ürün alt anahtarı",
         );
     }
 }
@@ -565,7 +680,7 @@ fn scan_startup(scanner: &mut Scanner) {
                     None,
                     "startup_value",
                     Confidence::Medium,
-                    "A startup entry that points at this application",
+                    "Bu uygulamayı işaret eden başlangıç girdisi",
                 );
             }
         }
@@ -597,7 +712,7 @@ fn scan_services(scanner: &mut Scanner) {
             None,
             "service_path",
             Confidence::High,
-            "A Windows service whose binary lives in the install folder",
+            "Çalıştırılabilir dosyası kurulum klasöründe olan Windows servisi",
         );
         let _ = service.start_mode;
     }
@@ -629,43 +744,7 @@ fn scan_tasks(scanner: &mut Scanner) {
             None,
             "scheduled_task",
             Confidence::High,
-            "A scheduled task that runs a program from the install folder",
-        );
-    }
-}
-
-fn scan_prefetch(scanner: &mut Scanner) {
-    let Some(win) = crate::core::safety::windows_dir() else {
-        return;
-    };
-    let prefetch = win.join("Prefetch");
-    if !prefetch.exists() {
-        return;
-    }
-    let tokens = name_tokens(scanner.app);
-    if tokens.is_empty() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(prefetch) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let lower = name.to_ascii_lowercase();
-        if !lower.ends_with(".pf") {
-            continue;
-        }
-        if !tokens.iter().any(|token| lower.contains(token)) {
-            continue;
-        }
-        scanner.add(
-            JunkKind::Prefetch,
-            entry.path().to_string_lossy().to_string(),
-            name,
-            None,
-            "prefetch",
-            Confidence::Low,
-            "A prefetch file that matches the application name",
+            "Kurulum klasöründen program çalıştıran zamanlanmış görev",
         );
     }
 }
@@ -697,7 +776,7 @@ fn scan_known_folders(scanner: &mut Scanner) {
                 Some(size),
                 "known_folder",
                 Confidence::High,
-                "A known install or data folder for this product",
+                "Bu ürün için bilinen kurulum veya veri klasörü",
             );
         }
     }
@@ -721,12 +800,12 @@ fn scan_data_folders(scanner: &mut Scanner) {
         candidates.push(roaming);
     }
 
-    let mut names = name_patterns(scanner.app);
-    let publisher = compact(scanner.app.publisher.as_deref().unwrap_or(""));
-    if publisher.len() >= 6 {
-        names.push(publisher);
-    }
-    if names.is_empty() {
+    let names = name_patterns(scanner.app);
+    let publisher = publisher_patterns(scanner.app);
+    // A publisher-only match is only safe when no other installed product
+    // shares that publisher; otherwise the folder may belong to a sibling.
+    let publisher_blocked = publisher_shared(scanner, &publisher);
+    if names.is_empty() && (publisher.is_empty() || publisher_blocked) {
         return;
     }
 
@@ -739,7 +818,15 @@ fn scan_data_folders(scanner: &mut Scanner) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if !matches_pattern(&name, &names) {
+            // `%LOCALAPPDATA%\Microsoft`, `%APPDATA%\Adobe` and friends are
+            // shared by every product from that vendor, including Windows
+            // itself. Offering them as one application's leftover is data loss.
+            if is_shared_data_folder(&name) {
+                continue;
+            }
+            let product_match = matches_pattern(&name, &names);
+            let publisher_match = !publisher_blocked && matches_pattern(&name, &publisher);
+            if !product_match && !publisher_match {
                 continue;
             }
             let size = dir_size(&entry.path());
@@ -748,9 +835,13 @@ fn scan_data_folders(scanner: &mut Scanner) {
                 entry.path().to_string_lossy().to_string(),
                 name,
                 Some(size),
-                "data_folder",
+                if product_match {
+                    "data_folder"
+                } else {
+                    "data_folder_publisher"
+                },
                 Confidence::Medium,
-                "A data folder whose name matches the product or publisher",
+                "Adı ürün veya yayıncıyla eşleşen veri klasörü",
             );
         }
     }
@@ -780,7 +871,7 @@ fn scan_appcompat(scanner: &mut Scanner) {
             None,
             "appcompat",
             Confidence::Low,
-            "An AppCompat compatibility flag for a file in the install folder",
+            "Kurulum klasöründeki bir dosya için AppCompat uyumluluk bayrağı",
         );
     }
 }
@@ -806,7 +897,6 @@ pub fn scan_leftovers(app: &AppEntry, all_apps: &[AppEntry], deep_registry: bool
         scan_shortcuts(&mut scanner);
         scan_registry(&mut scanner, deep_registry);
         scan_startup(&mut scanner);
-        scan_prefetch(&mut scanner);
         scan_data_folders(&mut scanner);
         scan_known_folders(&mut scanner);
         scan_appcompat(&mut scanner);
@@ -908,6 +998,25 @@ mod tests {
     fn publisher_patterns_include_full_publisher() {
         let patterns = publisher_patterns(&app("Anything", Some("Some Vendor Inc.")));
         assert!(patterns.iter().any(|p| p.contains("some vendor")));
+    }
+
+    #[test]
+    fn publisher_tokens_strip_legal_suffixes_without_mangling_names() {
+        let tokens = publisher_tokens(&app("Anything", Some("Incredible Inc.")));
+        assert!(tokens.contains(&"incredible".to_string()));
+        assert!(!tokens.contains(&"inc".to_string()));
+
+        let tokens = publisher_tokens(&app("Anything", Some("Pinnacle Ltd.")));
+        assert!(tokens.contains(&"pinnacle".to_string()));
+    }
+
+    #[test]
+    fn shared_vendor_data_folders_are_recognized() {
+        assert!(is_shared_data_folder("Microsoft"));
+        assert!(is_shared_data_folder("Adobe"));
+        assert!(is_shared_data_folder("Packages"));
+        assert!(is_shared_data_folder("Google"));
+        assert!(!is_shared_data_folder("SomeVendor"));
     }
 
     #[test]
