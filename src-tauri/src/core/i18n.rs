@@ -20,6 +20,22 @@ pub fn is_english(code: &str) -> bool {
     normalize(code) == "en"
 }
 
+/// Language selected in the settings file. Backend modules that do not receive
+/// the settings object (uninstall worker, leftover scanner) read it here.
+pub fn current() -> String {
+    crate::core::settings::load().language
+}
+
+/// Translate using the language currently stored in settings.
+pub fn auto(source: &str) -> String {
+    t(&current(), source)
+}
+
+/// Like [`auto`], filling `{}` placeholders from left to right.
+pub fn autof(source: &str, args: &[&str]) -> String {
+    tf(&current(), source, args)
+}
+
 /// Translate a complete Turkish source string.
 pub fn t(lang: &str, source: &str) -> String {
     if !is_english(lang) {
@@ -194,10 +210,172 @@ pub const EN: &[(&str, &str)] = &[
     ("{} öğe", "{} items"),
     // --------------------------------------------------------------- batch
     ("{} uygulama seçildi.", "{} apps selected."),
+    ("Hazırlanıyor...", "Preparing..."),
+    ("İptal ediliyor...", "Cancelling..."),
     ("{} / {} kaldırılıyor: {}", "Uninstalling {} / {}: {}"),
+    ("{} / {} tamamlandı: {}", "Finished {} / {}: {}"),
     (
         "Toplu kaldırma tamamlandı: {} başarılı, {} hatalı.",
         "Batch uninstall finished: {} succeeded, {} failed.",
+    ),
+    (
+        "Toplu kaldırma iptal edildi: {} başarılı, {} hatalı, {} atlandı.",
+        "Batch uninstall cancelled: {} succeeded, {} failed, {} skipped.",
+    ),
+    ("Toplu kaldırma başarısız: {}", "Batch uninstall failed: {}"),
+    // ----------------------------------------------------------- uninstall
+    (
+        "Uygulama bulunamadı. Liste yenilenmiş olabilir.",
+        "Application not found. The list may have been refreshed.",
+    ),
+    ("Uygulama bulunamadı: {}", "Application not found: {}"),
+    ("Uygulama bulunamadı.", "Application not found."),
+    (
+        "Kaldırmak için en az bir uygulama seçin.",
+        "Select at least one application to uninstall.",
+    ),
+    (
+        "Temizlenecek bir şey bulunamadı.",
+        "Nothing to clean up was found.",
+    ),
+    ("İzlenen kurulum", "Monitored install"),
+    ("İzleme oturumu bulunamadı.", "Monitor session not found."),
+    (
+        "Seçilen öğeler artık mevcut değil.",
+        "The selected items no longer exist.",
+    ),
+    ("Geçersiz güncelleme numarası.", "Invalid update number."),
+    (
+        "Güncelleme kaldırma zaman aşımına uğradı.\n{}",
+        "Removing the update timed out.\n{}",
+    ),
+    (
+        "Güncelleme kaldırılamadı (çıkış kodu {}).\n{}",
+        "The update could not be removed (exit code {}).\n{}",
+    ),
+    (
+        "\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.",
+        "\nA restart is required to finish the changes.",
+    ),
+    ("Geçersiz paket adı.", "Invalid package name."),
+    (
+        "bilinmeyen paket yöneticisi: {}",
+        "unknown package manager: {}",
+    ),
+    (
+        "Paket kaldırma zaman aşımına uğradı.\n{}",
+        "Removing the package timed out.\n{}",
+    ),
+    (
+        "Paket kaldırılamadı (çıkış kodu {}).\n{}",
+        "The package could not be removed (exit code {}).\n{}",
+    ),
+    (
+        "Dışa aktarılacak geçmiş kaydı yok.",
+        "There is no history to export.",
+    ),
+    (
+        "# Silgi — Kaldırma Raporu\n\n",
+        "# Silgi — Uninstall Report\n\n",
+    ),
+    ("Oluşturulma: {}\n\n", "Generated: {}\n\n"),
+    (
+        "| Tarih | Uygulama | Durum | Öğe | Boyut | Karantina |\n",
+        "| Date | Application | Status | Items | Size | Quarantine |\n",
+    ),
+    ("\n## Kaldırma günlükleri\n", "\n## Uninstall logs\n"),
+    ("Kaldırma hazırlanıyor…", "Preparing uninstall…"),
+    (
+        "Geri yükleme noktası oluşturuluyor…",
+        "Creating a restore point…",
+    ),
+    (
+        "Microsoft Store paketi kaldırılıyor…",
+        "Removing Microsoft Store package…",
+    ),
+    (
+        "Steam kaldırma isteği gönderildi. İşlemi Steam üzerinden tamamlayın.",
+        "Steam uninstall request sent. Finish the process in Steam.",
+    ),
+    (
+        "Steam kaldırma isteği açılamadı: {}",
+        "Could not open the Steam uninstall request: {}",
+    ),
+    (
+        "Windows özelliği devre dışı bırakılıyor…",
+        "Disabling the Windows feature…",
+    ),
+    (
+        "Windows güncellemesi kaldırılıyor…",
+        "Removing the Windows update…",
+    ),
+    (
+        "Kayıtlı kaldırıcı yok. Kalıntıları inceledikten sonra zorla temizliği kullanın.",
+        "No uninstaller is registered. Use force cleanup after reviewing the leftovers.",
+    ),
+    (
+        "Kaldırma komutu eksik.",
+        "The uninstall command is missing.",
+    ),
+    (
+        "Uygulamanın kaldırıcısı çalıştırılıyor…",
+        "Running the application's uninstaller…",
+    ),
+    (
+        "Kaldırıcı zaman aşımına uğradı ve sonlandırıldı.\n",
+        "The uninstaller timed out and was terminated.\n",
+    ),
+    ("Kaldırma doğrulanıyor…", "Verifying the removal…"),
+    ("Kalıntılar taranıyor…", "Scanning for leftovers…"),
+    (
+        "Kaldırıcı kendi kayıt defteri girdisini silmedi.",
+        "The uninstaller did not remove its own registry entry.",
+    ),
+    (
+        "Kalıntılar kalıcı olarak siliniyor…",
+        "Deleting leftovers permanently…",
+    ),
+    (
+        "Kalıntılar karantinaya taşınıyor…",
+        "Moving leftovers to quarantine…",
+    ),
+    ("Uygulama kaldırıldı.", "Application removed."),
+    (
+        "Kayıt girdisi kaldırıldı ancak kaldırıcı {} koduyla çıktı.",
+        "The registry entry was removed but the uninstaller exited with code {}.",
+    ),
+    (
+        "Kaldırıcı tamamlandı ancak uygulama hâlâ kayıtlı.",
+        "The uninstaller finished but the application is still registered.",
+    ),
+    (
+        "Kaldırıcı {} çıkış koduyla başarısız oldu.",
+        "The uninstaller failed with exit code {}.",
+    ),
+    ("Geçersiz KB kimliği: {}", "Invalid KB identifier: {}"),
+    (
+        "Store paketinin tam adı eksik.",
+        "The Store package full name is missing.",
+    ),
+    (
+        "Bu uygulama için kayıtlı kaldırıcı yok. Zorla temizliği kullanın.",
+        "No uninstaller is registered for this application. Use force cleanup.",
+    ),
+    (
+        "Bu girdi Windows veya Silgi tarafından korumalı işaretlenmiş.",
+        "This entry is marked protected by Windows or by Silgi.",
+    ),
+    (
+        "Yükleyici türü bilinmiyor; sessiz anahtar çalışmayabilir.",
+        "The installer type is unknown; the silent switch may not work.",
+    ),
+    (
+        "Yönetici izni verilmedi; uygulama yeniden başlatılmadı.",
+        "Elevation was not granted; the application was not restarted.",
+    ),
+    (
+        "Yönetici olarak yeniden başlatılamadı: {}",
+        "Could not restart as administrator: {}",
     ),
     // -------------------------------------------------------------- watcher
     ("Canlı izleme", "Live monitor"),

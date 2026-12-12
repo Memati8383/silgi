@@ -468,3 +468,6 @@ msgstr "Confirmation required"
 
 msgid "Vazgeç"
 msgstr "Cancel"
+
+msgid "İptal"
+msgstr "Cancel"

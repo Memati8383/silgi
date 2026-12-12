@@ -6,9 +6,18 @@ use crate::core::models::{
 use crate::core::{
     cache, inventory, junk, paths, quarantine, safety, settings, startup, uninstall, util,
 };
+use std::path::PathBuf;
 
 const SECONDARY_TTL_SECS: u64 = 300;
 const SYSTEM_TTL_SECS: u64 = 600;
+
+fn t(source: &str) -> String {
+    crate::core::i18n::auto(source)
+}
+
+fn tf(source: &str, args: &[&str]) -> String {
+    crate::core::i18n::autof(source, args)
+}
 
 fn find_app(id: &str, cfg: &Settings) -> Result<(AppEntry, Vec<AppEntry>), String> {
     let apps = inventory::list_apps_cached(cfg, false);
@@ -16,7 +25,7 @@ fn find_app(id: &str, cfg: &Settings) -> Result<(AppEntry, Vec<AppEntry>), Strin
         .iter()
         .find(|app| app.id == id)
         .cloned()
-        .ok_or_else(|| "Uygulama bulunamadı. Liste yenilenmiş olabilir.".to_string())?;
+        .ok_or_else(|| t("Uygulama bulunamadı. Liste yenilenmiş olabilir."))?;
     Ok((app, apps))
 }
 
@@ -181,7 +190,7 @@ pub fn plan_batch(app_ids: Vec<String>) -> Result<Vec<UninstallPlan>, String> {
             .iter()
             .find(|app| app.id == *id)
             .cloned()
-            .ok_or_else(|| format!("Uygulama bulunamadı: {id}"))?;
+            .ok_or_else(|| tf("Uygulama bulunamadı: {}", &[id]))?;
         plans.push(uninstall::build_plan(&app, &apps, &cfg));
     }
     Ok(plans)
@@ -199,61 +208,70 @@ pub struct BatchProgress {
     pub error: Option<String>,
 }
 
-/// Uninstall several applications one after another. Progress is reported both
-/// per application (existing `uninstall-progress` events) and for the batch as
-/// a whole (`batch-progress`), so the UI can show "3 of 7".
-pub async fn uninstall_batch(
+/// Uninstall several applications one after another, reporting batch progress
+/// after every application. This is the single implementation used by the UI;
+/// it also honors a cancellation flag between applications so the user can stop
+/// a long batch without killing the process.
+pub fn uninstall_batch_sync<F>(
     app_ids: Vec<String>,
     options: UninstallOptions,
-) -> Result<Vec<UninstallResult>, String> {
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: F,
+) -> Result<Vec<UninstallResult>, String>
+where
+    F: FnMut(&BatchProgress),
+{
     if app_ids.is_empty() {
-        return Err("Kaldırmak için en az bir uygulama seçin.".into());
+        return Err(t("Kaldırmak için en az bir uygulama seçin."));
     }
     let cfg = settings::load();
     let apps = inventory::list_apps_cached(&cfg, false);
     let total = app_ids.len();
     let mut results = Vec::with_capacity(total);
 
-    for id in &app_ids {
+    for (index, id) in app_ids.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
         let Some(app) = apps.iter().find(|app| app.id == *id).cloned() else {
+            progress(&BatchProgress {
+                app_id: id.clone(),
+                app_name: id.clone(),
+                index: index + 1,
+                total,
+                percent: (index + 1) as f64 / total as f64,
+                done: true,
+                error: Some(t("Uygulama bulunamadı.")),
+            });
             continue;
         };
         let app_name = app.name.clone();
         let publisher = app.publisher.clone();
 
-        // Each app re-reads the inventory through find_app-free lookup, but the
-        // cached list above is still valid within this batch run.
-        let apps_for_run = apps.clone();
-        let run_options = options.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            uninstall::run(&app, &apps_for_run, &run_options, |_event| {})
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-
-        let entry = HistoryEntry {
-            id: format!("history:{}", uuid::Uuid::new_v4()),
-            app_id: result.app_id.clone(),
+        progress(&BatchProgress {
+            app_id: app.id.clone(),
             app_name: app_name.clone(),
-            publisher,
-            created_at: util::now_iso(),
-            status: result.status.clone(),
-            item_count: result.leftovers.len(),
-            size_bytes: result
-                .leftovers
-                .iter()
-                .filter_map(|item| item.size_bytes)
-                .sum(),
-            quarantine_session: result.quarantine_session.clone(),
-            log: if result.log.trim().is_empty() {
-                None
-            } else {
-                Some(result.log.clone())
-            },
-        };
-        let _ = settings::add_history(entry);
+            index: index + 1,
+            total,
+            percent: index as f64 / total as f64,
+            done: false,
+            error: None,
+        });
 
+        let result = uninstall::run(&app, &apps, &options, |_event| {});
+        record_uninstall(&app_name, publisher, &result);
+        let error = (result.status != "success").then(|| result.message.clone());
         results.push(result);
+
+        progress(&BatchProgress {
+            app_id: app.id.clone(),
+            app_name,
+            index: index + 1,
+            total,
+            percent: (index + 1) as f64 / total as f64,
+            done: true,
+            error,
+        });
     }
 
     inventory::invalidate_cache();
@@ -306,13 +324,13 @@ pub fn force_clean(
             confidence: crate::core::models::Confidence::High,
             selected: true,
             protected: false,
-            reason: "The application's own Uninstall registry key".into(),
+            reason: "Uygulamanın kendi Uninstall kayıt anahtarı".into(),
         });
     }
 
     let verified: Vec<JunkItem> = items.into_iter().filter(|item| !item.protected).collect();
     if verified.is_empty() {
-        return Err("Temizlenecek bir şey bulunamadı.".into());
+        return Err(t("Temizlenecek bir şey bulunamadı."));
     }
     if purge.unwrap_or(false) {
         quarantine::purge(&app, &verified);
@@ -338,7 +356,7 @@ fn monitor_app(session: &crate::core::monitor::MonitorSession) -> AppEntry {
         name: std::path::Path::new(&session.installer)
             .file_stem()
             .map(|v| v.to_string_lossy().to_string())
-            .unwrap_or_else(|| "İzlenen kurulum".into()),
+            .unwrap_or_else(|| t("İzlenen kurulum")),
         ..Default::default()
     }
 }
@@ -367,7 +385,7 @@ fn resolve_leftovers(
             let session = crate::core::monitor::list_sessions()
                 .into_iter()
                 .find(|session| session.id == app_id)
-                .ok_or_else(|| "İzleme oturumu bulunamadı.".to_string())?;
+                .ok_or_else(|| t("İzleme oturumu bulunamadı."))?;
             let apps = inventory::list_apps_cached(&cfg, false);
             let app = monitor_app(&session);
             let verified = crate::core::monitor::to_junk_items(&session, &app, &apps)
@@ -387,7 +405,7 @@ pub fn quarantine_leftovers(
         items.into_iter().map(|item| item.id).collect();
     let (app, verified) = resolve_leftovers(&app_id, &requested)?;
     if verified.is_empty() {
-        return Err("Seçilen öğeler artık mevcut değil.".into());
+        return Err(t("Seçilen öğeler artık mevcut değil."));
     }
     quarantine::quarantine(&app, &verified).map_err(|error| error.to_string())
 }
@@ -397,7 +415,7 @@ pub fn purge_leftovers(app_id: String, items: Vec<JunkItem>) -> Result<PurgeResu
         items.into_iter().map(|item| item.id).collect();
     let (app, verified) = resolve_leftovers(&app_id, &requested)?;
     if verified.is_empty() {
-        return Err("Seçilen öğeler artık mevcut değil.".into());
+        return Err(t("Seçilen öğeler artık mevcut değil."));
     }
     Ok(quarantine::purge(&app, &verified))
 }
@@ -474,31 +492,28 @@ pub fn uninstall_update(kb: String) -> Result<String, String> {
         .trim_start_matches("kb")
         .to_string();
     if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Geçersiz güncelleme numarası.".into());
+        return Err(t("Geçersiz güncelleme numarası."));
     }
-    let outcome = util::run_command_line(
-        &format!("wusa.exe /uninstall /kb:{number} /quiet /norestart"),
-        None,
-        true,
-        std::time::Duration::from_secs(900),
-    )
-    .map_err(|error| error.to_string())?;
-    if outcome.timed_out {
-        return Err(format!(
+    let (exit_code, output) =
+        uninstall::remove_windows_update(&number).map_err(|error| error.to_string())?;
+    if exit_code == -1 {
+        return Err(tf(
             "Güncelleme kaldırma zaman aşımına uğradı.\n{}",
-            outcome.output
+            &[&output],
         ));
     }
     // 3010 means "success, reboot required"; everything else is a failure.
-    if !matches!(outcome.exit_code, 0 | 3010) {
-        return Err(format!(
+    if !matches!(exit_code, 0 | 3010) {
+        return Err(tf(
             "Güncelleme kaldırılamadı (çıkış kodu {}).\n{}",
-            outcome.exit_code, outcome.output
+            &[&exit_code.to_string(), &output],
         ));
     }
-    let mut log = outcome.output;
-    if outcome.exit_code == 3010 {
-        log.push_str("\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.");
+    let mut log = output;
+    if exit_code == 3010 {
+        log.push_str(&t(
+            "\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.",
+        ));
     }
     cache::invalidate("updates");
     Ok(log)
@@ -546,7 +561,7 @@ fn safe_package_name(name: &str) -> Result<String, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
     {
-        return Err("Geçersiz paket adı.".into());
+        return Err(t("Geçersiz paket adı."));
     }
     Ok(trimmed.to_string())
 }
@@ -560,26 +575,28 @@ pub fn uninstall_package(manager: String, name: String) -> Result<String, String
         "winget" => {
             format!("winget uninstall --id \"{name}\" --exact --silent --accept-source-agreements")
         }
-        other => return Err(format!("bilinmeyen paket yöneticisi: {other}")),
+        other => return Err(tf("bilinmeyen paket yöneticisi: {}", &[other])),
     };
     let outcome =
         util::run_command_line(&command, None, false, std::time::Duration::from_secs(900))
             .map_err(|error| error.to_string())?;
     if outcome.timed_out {
-        return Err(format!(
+        return Err(tf(
             "Paket kaldırma zaman aşımına uğradı.\n{}",
-            outcome.output
+            &[&outcome.output],
         ));
     }
     if !matches!(outcome.exit_code, 0 | 3010) {
-        return Err(format!(
+        return Err(tf(
             "Paket kaldırılamadı (çıkış kodu {}).\n{}",
-            outcome.exit_code, outcome.output
+            &[&outcome.exit_code.to_string(), &outcome.output],
         ));
     }
     let mut log = outcome.output;
     if outcome.exit_code == 3010 {
-        log.push_str("\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.");
+        log.push_str(&t(
+            "\nDeğişikliklerin tamamlanması için yeniden başlatma gerekli.",
+        ));
     }
     cache::invalidate("packages");
     inventory::invalidate_cache();
@@ -624,7 +641,7 @@ pub fn monitor_leftovers(session_id: String) -> Result<Vec<JunkItem>, String> {
 pub fn export_report(format: Option<String>) -> Result<String, String> {
     let history = settings::load_history();
     if history.is_empty() {
-        return Err("Dışa aktarılacak geçmiş kaydı yok.".into());
+        return Err(t("Dışa aktarılacak geçmiş kaydı yok."));
     }
     let json = format
         .as_deref()
@@ -635,9 +652,11 @@ pub fn export_report(format: Option<String>) -> Result<String, String> {
         return serde_json::to_string_pretty(&history).map_err(|error| error.to_string());
     }
 
-    let mut out = String::from("# Silgi — Kaldırma Raporu\n\n");
-    out.push_str(&format!("Oluşturulma: {}\n\n", util::now_iso()));
-    out.push_str("| Tarih | Uygulama | Durum | Öğe | Boyut | Karantina |\n");
+    let mut out = t("# Silgi — Kaldırma Raporu\n\n");
+    out.push_str(&tf("Oluşturulma: {}\n\n", &[&util::now_iso()]));
+    out.push_str(&t(
+        "| Tarih | Uygulama | Durum | Öğe | Boyut | Karantina |\n",
+    ));
     out.push_str("|---|---|---|---:|---:|---|\n");
     for entry in &history {
         out.push_str(&format!(
@@ -661,7 +680,7 @@ pub fn export_report(format: Option<String>) -> Result<String, String> {
         })
         .count();
     if with_logs > 0 {
-        out.push_str("\n## Kaldırma günlükleri\n");
+        out.push_str(&t("\n## Kaldırma günlükleri\n"));
         for entry in history.iter().filter(|entry| {
             entry
                 .log
@@ -679,39 +698,9 @@ pub fn export_report(format: Option<String>) -> Result<String, String> {
     Ok(out)
 }
 
-/// Check GitHub Releases for a newer version. Opt-in from settings; the app
-/// itself still makes no other network calls.
-pub async fn check_for_update() -> Result<Option<String>, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .user_agent(format!("Silgi/{current}"))
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .get("https://api.github.com/repos/Memati8383/silgi/releases/latest")
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("GitHub API: {}", response.status()));
-    }
-    let value: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-    let tag = value
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .trim_start_matches('v')
-        .to_string();
-    if tag.is_empty() || tag == current {
-        return Ok(None);
-    }
-    Ok(Some(tag))
-}
-
-/// Write a text file the user picked with the save dialog. The path comes
-/// from Tauri's own dialog, and content is only what Silgi rendered.
+/// Write a text file the user picked with the save dialog. Content is only what
+/// Silgi rendered, but the path still comes from outside: reject anything that
+/// is not a plain file inside a user-visible location.
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     let target = std::path::Path::new(&path);
     if !target.is_absolute()
@@ -719,6 +708,47 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
+        return Err("invalid export path".into());
+    }
+    let Some(file_name) = target.file_name().and_then(|name| name.to_str()) else {
+        return Err("invalid export path".into());
+    };
+    // `file.txt:stream` writes an alternate data stream, and `CON`/`NUL` map to
+    // devices rather than files.
+    if file_name.contains(':') {
+        return Err("invalid export path".into());
+    }
+    let stem = file_name
+        .trim_end_matches(['.', ' '])
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
         return Err("invalid export path".into());
     }
     let ext = target
@@ -729,7 +759,14 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     if !matches!(ext.as_str(), "md" | "json" | "txt" | "csv") {
         return Err("unsupported export file extension".into());
     }
+    // Never follow a link or overwrite a directory / device.
+    if let Ok(metadata) = std::fs::symlink_metadata(target)
+        && (metadata.file_type().is_symlink() || !metadata.is_file())
+    {
+        return Err("refusing to overwrite a link or special file".into());
+    }
     let normalized = crate::core::util::normalize_for_compare(target);
+    let mut protected_dirs: Vec<PathBuf> = Vec::new();
     for sys_env in [
         "SystemRoot",
         "ProgramFiles",
@@ -738,13 +775,16 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     ] {
         if let Ok(dir) = std::env::var(sys_env)
             && !dir.is_empty()
-            && crate::core::util::is_subpath(
-                std::path::Path::new(&normalized),
-                std::path::Path::new(&crate::core::util::normalize_for_compare(
-                    std::path::Path::new(&dir),
-                )),
-            )
         {
+            protected_dirs.push(PathBuf::from(dir));
+        }
+    }
+    protected_dirs.push(crate::core::paths::data_dir());
+    for dir in protected_dirs {
+        if crate::core::util::is_subpath(
+            std::path::Path::new(&normalized),
+            std::path::Path::new(&crate::core::util::normalize_for_compare(&dir)),
+        ) {
             return Err("refusing to write to a system directory".into());
         }
     }
@@ -758,10 +798,16 @@ pub fn clear_history() -> Result<(), String> {
 pub fn relaunch_elevated() -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let script = format!(
-        "Start-Process -FilePath '{}' -Verb RunAs",
+        "Start-Process -FilePath '{}' -Verb RunAs -ErrorAction Stop; exit 0",
         exe.to_string_lossy().replace('\'', "''")
     );
-    util::powershell(&script).map_err(|error| error.to_string())?;
+    let (code, output) = util::powershell_code(&script).map_err(|error| error.to_string())?;
+    if code != 0 {
+        // UAC was cancelled or refused: the caller is still running and must
+        // tell the user instead of silently disappearing.
+        tracing::warn!(code, %output, "elevated relaunch was not started");
+        return Ok(false);
+    }
     std::process::exit(0);
 }
 

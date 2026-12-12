@@ -541,11 +541,27 @@ pub fn powershell_json_value(script: &str) -> Result<serde_json::Value> {
     powershell_json(script)
 }
 
+/// Schemes Silgi is willing to hand to the shell. Everything else (including
+/// `file:`, `javascript:` and custom handlers registered by other software) is
+/// rejected so a malicious inventory string cannot start an arbitrary program.
+const ALLOWED_URL_SCHEMES: [&str; 3] = ["http://", "https://", "steam://"];
+
+/// True when [`open_url`] is allowed to launch this URL.
+pub fn is_openable_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .all(|c| !c.is_control() && !c.is_whitespace())
+        && ALLOWED_URL_SCHEMES
+            .iter()
+            .any(|scheme| lower.starts_with(scheme))
+}
+
 pub fn open_url(url: &str) -> Result<()> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
+    if !is_openable_url(trimmed) {
         anyhow::bail!("unsupported or invalid URL");
     }
     std::process::Command::new("rundll32.exe")
@@ -615,6 +631,20 @@ mod tests {
         assert_eq!(limited.len(), 16);
         let small = b"hello";
         assert_eq!(read_limited(&mut small.as_slice(), 16), small.to_vec());
+    }
+
+    #[test]
+    fn url_allowlist_accepts_web_and_steam_only() {
+        assert!(is_openable_url("https://example.com"));
+        assert!(is_openable_url("http://example.com/a?b=1"));
+        assert!(is_openable_url("steam://uninstall/12345"));
+        // A custom protocol can start any registered program; it must not be
+        // reachable from an inventory string.
+        assert!(!is_openable_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_openable_url("javascript:alert(1)"));
+        assert!(!is_openable_url("ms-settings:privacy"));
+        assert!(!is_openable_url("steam://uninstall/12 34"));
+        assert!(!is_openable_url(""));
     }
 
     #[test]
