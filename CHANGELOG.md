@@ -1,5 +1,46 @@
 # Sürüm Notları
 
+## 0.3.0
+
+İnceleme raporundaki güvenlik, veri kaybı ve tutarlılık bulguları giderildi.
+
+### Düzeltmeler
+
+- **Paylaşılan veri klasörleri:** `%LOCALAPPDATA%\Microsoft`, `%APPDATA%\Adobe`
+  gibi yayıncıya/Windows'a ait klasörler artık kalıntı olarak önerilmez; yayıncı
+  eşleşmesi başka kurulu ürünlerle paylaşılıyorsa hiç kullanılmaz.
+- **Yayıncı adı ayrıştırma:** "Incredible" veya "Pinnacle" gibi adlar artık
+  `Inc`/`Ltd` sonekleri temizlenirken bozulmaz.
+- **Steam:** `steam://uninstall/...` bağlantısına izin verilir; diğer özel
+  protokoller (`file:`, `javascript:`, `ms-settings:`) reddedilir.
+- **MSI dönüşümü:** Yalnızca bağımsız `/i` anahtarı `/X` olur; kurulum yolu
+  içindeki eğik çizgiler bozulmaz.
+- **Windows özellikleri/güncellemeleri:** Çıkış kodları denetlenir; güncelleme
+  kaldırma önce DISM/`Remove-WindowsPackage`, gerekirse `wusa.exe` ile yapılır.
+- **Güvenlik duvarı kuralları:** Artık gerçekten silinir ve yedeği karantinaya
+  yazılır; sessizce "kaldırıldı" sayılmaz.
+- **Sessiz anahtar algılama:** `C:/Setup/...` gibi yollar `/s` anahtarı sanılmaz.
+- **Kısayollar:** Ad eşleşmesine dayalı kısayollar orta güvenle gelir ve
+  otomatik seçilmez.
+- **Toplu kaldırma:** Tek uygulama üzerinden yürür, ilerleme gösterir ve
+  uygulamalar arasında iptal edilebilir.
+- **Güncelleme:** Mimari eşleşmeyen varlık seçilmez; Authenticode imzası bozuksa
+  kurulmaz; eski ikili yedek olarak saklanır ve sonraki açılışta temizlenir.
+- **Yönetici olarak yeniden başlatma:** UAC iptalinde uygulama kapanmaz, durum
+  bildirir.
+- **winget ayrıştırma:** Taşan adlar kimliği bozamaz; tekilleştirme ad, sürüm ve
+  yayıncıya göre yapılır.
+- **Windows Update listesi:** `Get-WindowsPackage` ile hizmet paketleri de
+  listelenir.
+- **Dışa aktarma:** ADS, aygıt adları, bağlantılar ve Silgi veri klasörü
+  reddedilir.
+- **Türkçe/İngilizce:** Kaldırma akışı, toplu kaldırma ve hata iletileri
+  katalogdan çevrilir.
+- **Korunan kalıntılar:** Windows veya Silgi tarafından korunan kayıt defteri
+  öğeleri listede işaretlenir, seçilemez ve neden korunduğu görünür.
+- **İç yapı:** Arayüzdeki boyut/tarih biçimlendirme, arama katlama ve kaynak
+  filtreleri test edilebilir `core::present` modülüne taşındı.
+
 ## 0.2.0
 
 Yedi yeni yetenek eklendi; arayüz tamamen yenilendi.
