@@ -79,6 +79,27 @@ fn split_reg_value(path: &str) -> Option<(&str, &str)> {
     }
 }
 
+fn firewall_rule_exists(name: &str) -> bool {
+    let escaped = name.replace('\'', "''");
+    let script = format!(
+        "if (Get-NetFirewallRule -Name '{escaped}' -ErrorAction SilentlyContinue) {{ 'yes' }} else {{ 'no' }}"
+    );
+    matches!(
+        crate::core::util::powershell_code(&script),
+        Ok((0, output)) if output.trim() == "yes"
+    )
+}
+
+fn remove_firewall_rule(name: &str) -> Result<()> {
+    let escaped = name.replace('\'', "''");
+    let script = format!("Remove-NetFirewallRule -Name '{escaped}' -ErrorAction Stop; 'ok'");
+    let (code, output) = crate::core::util::powershell_code(&script)?;
+    if code != 0 {
+        anyhow::bail!("{}", output.trim());
+    }
+    Ok(())
+}
+
 /// Run a destructive helper and fail on a non-zero exit code. Localized output
 /// is never inspected for words like "error": on Turkish, German or French
 /// Windows a failed delete does not contain them and would be counted as a
@@ -224,7 +245,35 @@ fn quarantine_one(
                 evidence: item.evidence.clone(),
             }))
         }
-        JunkKind::FirewallRule => Ok(None),
+        JunkKind::FirewallRule => {
+            let name = item.path.trim();
+            if name.is_empty() || !firewall_rule_exists(name) {
+                return Ok(None);
+            }
+            let escaped = name.replace('\'', "''");
+            let script = format!(
+                "Get-NetFirewallRule -Name '{escaped}' -ErrorAction Stop | ConvertTo-Json -Compress"
+            );
+            let (code, output) = crate::core::util::powershell_code(&script)?;
+            if code != 0 {
+                anyhow::bail!("{}", output.trim());
+            }
+            if output.trim().is_empty() || output.trim() == "null" {
+                return Ok(None);
+            }
+            let stored = registry_dir.join(format!("{index:04}-firewall.json"));
+            fs::write(&stored, output)
+                .with_context(|| format!("failed to write firewall backup {}", stored.display()))?;
+            remove_firewall_rule(name)?;
+            Ok(Some(QuarantineItem {
+                kind: item.kind,
+                original_path: item.path.clone(),
+                stored_path: Some(stored.to_string_lossy().to_string()),
+                display_name: item.display_name.clone(),
+                size_bytes: 0,
+                evidence: item.evidence.clone(),
+            }))
+        }
     }
 }
 
@@ -381,7 +430,16 @@ fn purge_one(item: &JunkItem) -> Result<u64> {
             run_checked("schtasks.exe", &["/Delete", "/TN", &item.path, "/F"])?;
             Ok(0)
         }
-        JunkKind::FirewallRule => Ok(0),
+        JunkKind::FirewallRule => {
+            let name = item.path.trim();
+            if name.is_empty() || !firewall_rule_exists(name) {
+                // Already absent: the desired end state, not a failure.
+                Ok(0)
+            } else {
+                remove_firewall_rule(name)?;
+                Ok(0)
+            }
+        }
     }
 }
 
@@ -686,7 +744,12 @@ pub fn restore(session_id: &str) -> Result<Vec<String>> {
                     item.display_name
                 ));
             }
-            JunkKind::FirewallRule => {}
+            JunkKind::FirewallRule => {
+                warnings.push(format!(
+                    "{} was removed and cannot be recreated automatically",
+                    item.display_name
+                ));
+            }
         }
     }
 
@@ -945,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn firewall_rules_are_never_quarantined_or_purged() {
+    fn missing_firewall_rules_are_a_no_op() {
         let item = JunkItem {
             kind: JunkKind::FirewallRule,
             path: "Silgi Test Rule".into(),
