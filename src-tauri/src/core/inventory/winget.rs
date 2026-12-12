@@ -41,6 +41,37 @@ fn slice_column(line: &[char], starts: &[usize], index: usize) -> String {
         .to_string()
 }
 
+/// Winget package ids contain a dot and never contain whitespace. A very long
+/// application name can push the id out of its column, so the sliced value is
+/// validated before it is trusted.
+fn looks_like_package_id(value: &str) -> bool {
+    value.len() >= 3
+        && value.contains('.')
+        && value.chars().any(|c| c.is_ascii_alphabetic())
+        && !value.chars().any(char::is_whitespace)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+}
+
+/// Recover the id (and a following version) from a row whose columns do not
+/// line up. The first id-shaped token after the name is used.
+fn recover_id(line: &str) -> Option<(String, Option<String>)> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let index = tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, token)| looks_like_package_id(token))
+        .map(|(index, _)| index)?;
+    let id = tokens[index].to_string();
+    let version = tokens
+        .get(index + 1)
+        .filter(|token| token.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(|token| token.to_string());
+    Some((id, version))
+}
+
 /// `winget` may emit UTF-8, UTF-16 with a BOM, or UTF-16 without one when its
 /// output is redirected. Decode whichever form shows up.
 fn decode_output(bytes: &[u8]) -> String {
@@ -101,16 +132,34 @@ pub fn parse_winget_list(output: &str) -> Vec<(String, String, Option<String>)> 
             continue;
         }
         let starts = starts.as_ref().expect("separator was found");
-        let name = slice_column(&chars, starts, 0);
-        let id = slice_column(&chars, starts, 1);
-        if id.is_empty() || (name == "Name" && id == "Id") {
+        let mut name = slice_column(&chars, starts, 0);
+        let mut id = slice_column(&chars, starts, 1);
+        let mut version = slice_column(&chars, starts, 2);
+        if name == "Name" && id == "Id" {
             continue;
         }
-        let version = slice_column(&chars, starts, 2);
+        if name.is_empty() || id.is_empty() || id.chars().any(char::is_whitespace) {
+            // The name overflowed its column and pushed the id sideways.
+            let Some((recovered_id, recovered_version)) = recover_id(line) else {
+                continue;
+            };
+            let Some(position) = line.find(&recovered_id) else {
+                continue;
+            };
+            name = line[..position].trim().to_string();
+            id = recovered_id;
+            version = recovered_version.unwrap_or_default();
+        }
+        if name.is_empty() || id.is_empty() {
+            continue;
+        }
+        if version.eq_ignore_ascii_case("Unknown") {
+            version.clear();
+        }
         rows.push((
             name,
             id,
-            if version.is_empty() || version.eq_ignore_ascii_case("Unknown") {
+            if version.is_empty() {
                 None
             } else {
                 Some(version)
@@ -196,6 +245,33 @@ mod tests {
     fn header_rows_are_skipped() {
         let rows = parse_winget_list(SAMPLE);
         assert!(!rows.iter().any(|row| row.0 == "Name" && row.1 == "Id"));
+    }
+
+    #[test]
+    fn overflowing_names_do_not_corrupt_the_id() {
+        let rows = parse_winget_list(SAMPLE);
+        let overflow = rows
+            .iter()
+            .find(|row| row.0.starts_with("Some App With"))
+            .expect("overflowing row is parsed");
+        assert_eq!(overflow.1, "Vendor.Something");
+        assert_eq!(overflow.2.as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn recovering_an_id_skips_version_like_words_in_the_name() {
+        let (id, version) =
+            recover_id("Long App 2.0 Name Here Vendor.Real 1.0").expect("package id is recovered");
+        assert_eq!(id, "Vendor.Real");
+        assert_eq!(version.as_deref(), Some("1.0"));
+    }
+
+    #[test]
+    fn ids_without_a_dot_are_kept() {
+        let text = "Name     Id\n-------- --\nPlain    PlainId\n";
+        let rows = parse_winget_list(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, "PlainId");
     }
 
     #[test]

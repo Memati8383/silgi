@@ -78,12 +78,59 @@ pub fn set_feature(name: &str, enable: bool) -> anyhow::Result<String> {
         "$r = {action} -Online -FeatureName {} -NoRestart -ErrorAction Stop; $r.RestartNeeded",
         ps_quote(name)
     );
-    let output = crate::core::util::powershell(&script)?;
+    let (code, output) = crate::core::util::powershell_code(&script)?;
+    if code != 0 {
+        anyhow::bail!("{}", output.trim());
+    }
     Ok(output.trim().to_string())
 }
 
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kb_is_extracted_from_a_servicing_package_name() {
+        assert_eq!(
+            kb_from_package_name("Package_for_RollupFix~31bf3856ad364e35~amd64~~19041.1.1.1")
+                .as_deref(),
+            None
+        );
+        assert_eq!(
+            kb_from_package_name(
+                "Microsoft-Windows-Client-Refresh-LanguagePack-Package~31bf3856ad364e35~amd64~tr-TR~10.0.19041.1"
+            )
+            .as_deref(),
+            None
+        );
+        assert_eq!(
+            kb_from_package_name("Package_for_KB5000001~31bf3856ad364e35~amd64~~10.0.1.2")
+                .as_deref(),
+            Some("KB5000001")
+        );
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawPackage {
+    package_name: String,
+    #[serde(default)]
+    install_time: Option<String>,
+}
+
+fn kb_from_package_name(name: &str) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    let start = upper.find("KB")?;
+    let digits: String = upper[start + 2..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    (!digits.is_empty()).then(|| format!("KB{digits}"))
 }
 
 pub fn list_updates() -> anyhow::Result<Vec<UpdateEntry>> {
@@ -98,6 +145,32 @@ pub fn list_updates() -> anyhow::Result<Vec<UpdateEntry>> {
             removable: item.hot_fix_i_d.to_ascii_uppercase().starts_with("KB"),
         })
         .collect();
+
+    // `Get-HotFix` only lists QFE-style updates. Servicing-stack packages
+    // (including many recent cumulative updates) appear only here, and those
+    // are exactly the ones `Remove-WindowsPackage` can uninstall.
+    let package_script = r#"@(Get-WindowsPackage -Online | Where-Object { $_.PackageState -eq 'Installed' } | Select-Object PackageName,@{Name='InstallTime';Expression={ if ($_.InstallTime) { $_.InstallTime.ToString('yyyy-MM-dd') } else { $null } }}) | ConvertTo-Json -Compress"#;
+    if let Ok(packages) = crate::core::util::powershell_json::<Vec<RawPackage>>(package_script) {
+        let mut seen: std::collections::HashSet<String> = result
+            .iter()
+            .map(|entry| entry.kb.to_ascii_uppercase())
+            .collect();
+        for package in packages {
+            let Some(kb) = kb_from_package_name(&package.package_name) else {
+                continue;
+            };
+            if !seen.insert(kb.clone()) {
+                continue;
+            }
+            result.push(UpdateEntry {
+                kb,
+                description: Some(package.package_name),
+                installed_on: package.install_time,
+                removable: true,
+            });
+        }
+    }
+
     result.sort_by(|a, b| b.kb.cmp(&a.kb));
     Ok(result)
 }

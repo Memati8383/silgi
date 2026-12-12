@@ -15,6 +15,46 @@ use crate::core::safety;
 /// are queried again. Manual refresh bypasses this entirely.
 const INVENTORY_TTL_SECS: u64 = 600;
 
+/// How much usable uninstall data an entry carries. When two sources report the
+/// same product, the higher score is kept.
+fn info_score(app: &AppEntry) -> u8 {
+    let mut score = 0;
+    if app.registry_path.is_some() {
+        score += 8;
+    }
+    if app.uninstall_string.is_some() {
+        score += 4;
+    }
+    if app.install_location.is_some() {
+        score += 2;
+    }
+    if app.publisher.is_some() {
+        score += 1;
+    }
+    if app.version.is_some() {
+        score += 1;
+    }
+    score
+}
+
+/// Identity for duplicate detection: name, version and publisher, normalized.
+fn product_key(app: &AppEntry) -> String {
+    format!(
+        "{}|{}|{}",
+        app.name.trim().to_lowercase(),
+        app.version
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase(),
+        app.publisher
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    )
+}
+
 /// Scan every enabled source without attaching icons. This is the expensive
 /// part and the unit that gets cached.
 fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
@@ -109,19 +149,18 @@ fn scan_apps(settings: &Settings) -> Vec<AppEntry> {
     // Chocolatey package that also writes an Uninstall registry key).
     let mut seen_ids = std::collections::HashSet::new();
     apps.retain(|app| seen_ids.insert(app.id.clone()));
+    // The richest entry wins when two sources describe the same product: a
+    // registry row has an uninstall string and install path, while a package
+    // manager row often has only a name and version.
+    apps.sort_by_key(|app| std::cmp::Reverse(info_score(app)));
+    let mut seen_products = std::collections::HashSet::new();
+    apps.retain(|app| seen_products.insert(product_key(app)));
     apps.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
             .then_with(|| a.version.cmp(&b.version))
             .then_with(|| a.publisher.cmp(&b.publisher))
-    });
-    apps.dedup_by(|a, b| {
-        a.name.eq_ignore_ascii_case(&b.name)
-            && a.version == b.version
-            && a.publisher == b.publisher
-            && a.install_location.is_some()
-            && a.install_location == b.install_location
     });
 
     for app in &mut apps {
