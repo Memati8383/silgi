@@ -181,7 +181,7 @@ export component AppWindow inherits Window {
 
     // Settings properties
     in property <bool> is-admin: false;
-    in property <string> app-version: "0.2.0";
+    in property <string> app-version: "0.3.0";
     in property <string> app-arch: "";
     in-out property <int> cfg-quarantine-days: 30;
     in-out property <bool> cfg-restore-point: true;
@@ -200,6 +200,8 @@ export component AppWindow inherits Window {
 
     // Batch selection in the Uygulamalar tab.
     in-out property <int> selected-count: 0;
+    in-out property <bool> batch-running: false;
+    in-out property <string> batch-status: "";
 
     // Update banner and settings card.
     in-out property <bool> update-available: false;
@@ -228,6 +230,7 @@ export component AppWindow inherits Window {
     callback toggle-select(string);
     callback select-all(bool);
     callback batch-remove();
+    callback batch-cancel();
     callback check-updates();
     callback install-update();
     callback watch-poll();
@@ -649,16 +652,29 @@ export component AppWindow inherits Window {
                     Button {
                         height: 32px;
                         text: @tr("Tümünü seç");
+                        enabled: !root.batch-running;
                         clicked => { root.select-all(true); }
                     }
                     Button {
                         height: 32px;
                         text: @tr("Seçimi temizle");
-                        enabled: root.selected-count > 0;
+                        enabled: !root.batch-running && root.selected-count > 0;
                         clicked => { root.select-all(false); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Button {
+                    if root.batch-running: Text {
+                        text: root.batch-status;
+                        color: Theme.soft;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.batch-running: Button {
+                        height: 32px;
+                        text: @tr("İptal");
+                        clicked => { root.batch-cancel(); }
+                    }
+                    if !root.batch-running: Button {
                         height: 32px;
                         text: @tr("Seçilenleri kaldır");
                         enabled: root.selected-count > 0;

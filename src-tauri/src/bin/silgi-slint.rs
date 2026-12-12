@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use silgi_lib::core::{
-    commands, i18n, inventory, models, monitor, quarantine, safety, settings, startup, theme,
-    updater, util, watcher,
+    commands, i18n, inventory, models, monitor, present, quarantine, safety, settings, startup,
+    theme, updater, util, watcher,
 };
 use slint::{ModelRc, SharedString, VecModel};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
@@ -22,6 +22,8 @@ static SETTINGS_SAVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static LANGUAGE: Mutex<String> = Mutex::new(String::new());
 /// Update found by the last check, waiting for the user to install it.
 static PENDING_UPDATE: Mutex<Option<updater::UpdateInfo>> = Mutex::new(None);
+/// Set by the batch "İptal" button; the worker checks it between applications.
+static BATCH_CANCEL: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct AppState {
@@ -87,63 +89,9 @@ fn apply_settings(ui: &AppWindow, cfg: &models::Settings) {
     apply_language(&cfg.language);
 }
 
-fn format_bytes(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0 B".into();
-    }
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.0} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.1} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.1} KB", b / KB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-fn source_label(source: &models::AppSource) -> String {
-    let source = match source {
-        models::AppSource::Registry64 => "Masaüstü (64-bit)",
-        models::AppSource::Registry32 => "Masaüstü (32-bit)",
-        models::AppSource::RegistryUser => "Kullanıcı",
-        models::AppSource::Store => "Microsoft Store",
-        models::AppSource::Steam => "Steam",
-        models::AppSource::Portable => "Taşınabilir",
-        models::AppSource::Scoop => "Scoop",
-        models::AppSource::Chocolatey => "Chocolatey",
-        models::AppSource::Winget => "Winget",
-        _ => "Masaüstü",
-    };
-    tr(source)
-}
-
-fn app_matches_filter(app: &models::AppEntry, filter: i32) -> bool {
-    match filter {
-        1 => matches!(
-            app.source,
-            models::AppSource::Registry64
-                | models::AppSource::Registry32
-                | models::AppSource::RegistryUser
-        ),
-        2 => matches!(app.source, models::AppSource::Store),
-        3 => matches!(app.source, models::AppSource::Steam),
-        4 => matches!(
-            app.source,
-            models::AppSource::Scoop | models::AppSource::Chocolatey | models::AppSource::Winget
-        ),
-        5 => matches!(app.source, models::AppSource::Portable),
-        _ => true,
-    }
-}
-
 fn apps_to_rows(apps: &[models::AppEntry], filter: i32) -> Vec<UiRow> {
     apps.iter()
-        .filter(|app| app_matches_filter(app, filter))
+        .filter(|app| present::app_matches_filter(app, filter))
         .map(|app| {
             let mut sub_parts = Vec::new();
             if let Some(p) = &app.publisher
@@ -166,10 +114,10 @@ fn apps_to_rows(apps: &[models::AppEntry], filter: i32) -> Vec<UiRow> {
                 id: SharedString::from(app.id.clone()),
                 title: SharedString::from(app.name.clone()),
                 subtitle: SharedString::from(sub_parts.join(" · ")),
-                badge: SharedString::from(source_label(&app.source)),
+                badge: SharedString::from(present::source_label(&current_lang(), &app.source)),
                 size_text: SharedString::from(
                     app.size_bytes
-                        .map(format_bytes)
+                        .map(present::format_bytes)
                         .unwrap_or_else(|| "—".into()),
                 ),
                 date_text: SharedString::from(
@@ -189,105 +137,21 @@ fn apps_to_rows(apps: &[models::AppEntry], filter: i32) -> Vec<UiRow> {
         .collect()
 }
 
-fn history_status_label(status: &str) -> String {
-    let source = match status {
-        "success" => "Başarılı",
-        "partial" => "Kısmi",
-        "failed" => "Başarısız",
-        "no_uninstaller" => "Kaldırıcı yok",
-        _ => "Bilinmiyor",
-    };
-    tr(source)
-}
-
-/// `2026-12-12T06:00:00+03:00` → `2026-12-12 06:00`, which fits the date
-/// column instead of being clipped after the hour.
-fn short_timestamp(value: &str) -> String {
-    let trimmed = value.trim();
-    if let Some((date, rest)) = trimmed.split_once('T') {
-        let time: String = rest.chars().take(5).collect();
-        return format!("{date} {time}");
-    }
-    trimmed.to_string()
-}
-
-fn fold(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|c| c.to_lowercase())
-        .filter(|c| *c != '\u{307}')
-        .map(|c| match c {
-            'ı' => 'i',
-            _ => c,
-        })
-        .collect()
-}
-
 fn filter_rows(all: &[UiRow], query: &str) -> ModelRc<UiRow> {
-    let q = fold(query.trim());
+    let q = present::fold(query.trim());
     let filtered: Vec<UiRow> = if q.is_empty() {
         all.to_vec()
     } else {
         all.iter()
             .filter(|r| {
-                fold(&r.title).contains(&q)
-                    || fold(&r.subtitle).contains(&q)
-                    || fold(&r.badge).contains(&q)
+                present::fold(&r.title).contains(&q)
+                    || present::fold(&r.subtitle).contains(&q)
+                    || present::fold(&r.badge).contains(&q)
             })
             .cloned()
             .collect()
     };
     ModelRc::new(VecModel::from(filtered))
-}
-
-fn tab_header(tab: i32) -> (String, String) {
-    let (title, subtitle) = match tab {
-        0 => (
-            "Anasayfa",
-            "Sistem özeti, uygulama dağılımı ve hızlı işlemler.",
-        ),
-        1 => (
-            "Uygulamalar",
-            "Kurulu programları inceleyin, kaldırın ve geride kalanları temizleyin.",
-        ),
-        2 => (
-            "Kalıntılar",
-            "Önceki kaldırmalardan kalan dosya ve kayıt defteri artıkları.",
-        ),
-        3 => (
-            "İzleyici",
-            "Kurulum izleme oturumları ve canlı sistem değişiklikleri.",
-        ),
-        4 => (
-            "Başlangıç",
-            "Windows açılışında otomatik başlayan programlar ve görevler.",
-        ),
-        5 => (
-            "Windows özellikleri",
-            "İsteğe bağlı Windows bileşenlerini açın veya kapatın.",
-        ),
-        6 => (
-            "Güncellemeler",
-            "Yüklü Windows güvenlik ve sistem güncellemeleri.",
-        ),
-        7 => (
-            "Tarayıcı uzantıları",
-            "Chrome, Edge, Brave ve Firefox uzantılarını yönetin.",
-        ),
-        8 => (
-            "Paket yöneticileri",
-            "Winget, Scoop ve Chocolatey paketlerini görüntüleyin ve kaldırın.",
-        ),
-        9 => (
-            "Karantina",
-            "Kaldırılan dosyaların yedekleri; gerekirse geri yükleyin.",
-        ),
-        10 => ("Geçmiş", "Tamamlanan kaldırma ve temizlik işlemleri."),
-        11 => ("Ayarlar", "Silgi uygulama tercihleri ve güvenlik ayarları."),
-        12 => ("Hakkında", "Uygulama bilgileri, sürüm ve teknik detaylar."),
-        _ => ("Silgi", ""),
-    };
-    (tr(title), tr(subtitle))
 }
 
 struct DashboardData {
@@ -306,21 +170,6 @@ enum TabLoad {
     Leftovers(Vec<(models::AppEntry, models::JunkItem)>),
 }
 
-fn junk_label(kind: models::JunkKind) -> String {
-    let source = match kind {
-        models::JunkKind::File => "Dosya",
-        models::JunkKind::Dir => "Klasör",
-        models::JunkKind::Shortcut => "Kısayol",
-        models::JunkKind::RegKey => "Kayıt anahtarı",
-        models::JunkKind::RegValue => "Kayıt değeri",
-        models::JunkKind::Service => "Servis",
-        models::JunkKind::Task => "Görev",
-        models::JunkKind::Prefetch => "Prefetch",
-        models::JunkKind::FirewallRule => "Güvenlik duvarı",
-    };
-    tr(source)
-}
-
 /// Leftovers for applications that were uninstalled earlier. History keeps the
 /// app name and publisher, which is exactly what the leftover scanner needs;
 /// the same protected-path checks run before anything can be quarantined.
@@ -331,7 +180,7 @@ fn scan_history_leftovers() -> Vec<(models::AppEntry, models::JunkItem)> {
     let mut seen_items = std::collections::HashSet::new();
     let mut result = Vec::new();
     for entry in settings::load_history().into_iter().take(25) {
-        let key = fold(&format!(
+        let key = present::fold(&format!(
             "{}|{}",
             entry.app_name,
             entry.publisher.clone().unwrap_or_default()
@@ -377,7 +226,7 @@ fn monitor_rows() -> Vec<UiRow> {
                 subtitle: SharedString::from(event.path.clone()),
                 badge: SharedString::from(tr(badge)),
                 size_text: SharedString::default(),
-                date_text: SharedString::from(short_timestamp(&event.at)),
+                date_text: SharedString::from(present::short_timestamp(&event.at)),
                 is_protected: false,
                 enabled: true,
                 has_toggle: false,
@@ -400,7 +249,7 @@ fn monitor_rows() -> Vec<UiRow> {
                 &[&session.exit_code.unwrap_or(0).to_string()],
             )),
             size_text: SharedString::default(),
-            date_text: SharedString::from(short_timestamp(&session.created_at)),
+            date_text: SharedString::from(present::short_timestamp(&session.created_at)),
             is_protected: false,
             enabled: true,
             has_toggle: false,
@@ -603,9 +452,12 @@ fn load_tab(tab: i32) -> Result<TabLoad, String> {
                         id: SharedString::from(h.id),
                         title: SharedString::from(h.app_name),
                         subtitle: SharedString::from(trf("{} öğe", &[&h.item_count.to_string()])),
-                        badge: SharedString::from(history_status_label(&h.status)),
-                        size_text: SharedString::from(format_bytes(h.size_bytes)),
-                        date_text: SharedString::from(short_timestamp(&h.created_at)),
+                        badge: SharedString::from(present::history_status_label(
+                            &current_lang(),
+                            &h.status,
+                        )),
+                        size_text: SharedString::from(present::format_bytes(h.size_bytes)),
+                        date_text: SharedString::from(present::short_timestamp(&h.created_at)),
                         is_protected: false,
                         enabled: true,
                         has_toggle: false,
@@ -651,7 +503,7 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
         st.all_rows.clear();
         st.request_id
     };
-    let (title, subtitle) = tab_header(tab);
+    let (title, subtitle) = present::tab_header(&current_lang(), tab);
     if let Some(ui) = ui_weak.upgrade() {
         ui.set_page_title(SharedString::from(title));
         ui.set_page_subtitle(SharedString::from(subtitle));
@@ -672,17 +524,36 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                     Ok(TabLoad::Dashboard(d)) => {
                         let total = d.apps.len();
                         let total_size: u64 = d.apps.iter().filter_map(|a| a.size_bytes).sum();
-                        let desktop_count =
-                            d.apps.iter().filter(|a| app_matches_filter(a, 1)).count();
-                        let store_count =
-                            d.apps.iter().filter(|a| app_matches_filter(a, 2)).count();
-                        let game_count = d.apps.iter().filter(|a| app_matches_filter(a, 3)).count();
-                        let pkg_count = d.apps.iter().filter(|a| app_matches_filter(a, 4)).count();
-                        let portable_count =
-                            d.apps.iter().filter(|a| app_matches_filter(a, 5)).count();
+                        let desktop_count = d
+                            .apps
+                            .iter()
+                            .filter(|a| present::app_matches_filter(a, 1))
+                            .count();
+                        let store_count = d
+                            .apps
+                            .iter()
+                            .filter(|a| present::app_matches_filter(a, 2))
+                            .count();
+                        let game_count = d
+                            .apps
+                            .iter()
+                            .filter(|a| present::app_matches_filter(a, 3))
+                            .count();
+                        let pkg_count = d
+                            .apps
+                            .iter()
+                            .filter(|a| present::app_matches_filter(a, 4))
+                            .count();
+                        let portable_count = d
+                            .apps
+                            .iter()
+                            .filter(|a| present::app_matches_filter(a, 5))
+                            .count();
 
                         ui.set_stat_total_apps(SharedString::from(total.to_string()));
-                        ui.set_stat_total_size(SharedString::from(format_bytes(total_size)));
+                        ui.set_stat_total_size(SharedString::from(present::format_bytes(
+                            total_size,
+                        )));
                         ui.set_stat_desktop_apps(SharedString::from(desktop_count.to_string()));
                         ui.set_stat_store_apps(SharedString::from(store_count.to_string()));
                         ui.set_stat_game_apps(SharedString::from(game_count.to_string()));
@@ -713,7 +584,7 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                             .take(5)
                             .map(|a| TopApp {
                                 name: SharedString::from(a.name.clone()),
-                                size_text: SharedString::from(format_bytes(
+                                size_text: SharedString::from(present::format_bytes(
                                     a.size_bytes.unwrap_or(0),
                                 )),
                             })
@@ -731,9 +602,14 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                                     "{} öğe",
                                     &[&h.item_count.to_string()],
                                 )),
-                                badge: SharedString::from(history_status_label(&h.status)),
-                                size_text: SharedString::from(format_bytes(h.size_bytes)),
-                                date_text: SharedString::from(short_timestamp(&h.created_at)),
+                                badge: SharedString::from(present::history_status_label(
+                                    &current_lang(),
+                                    &h.status,
+                                )),
+                                size_text: SharedString::from(present::format_bytes(h.size_bytes)),
+                                date_text: SharedString::from(present::short_timestamp(
+                                    &h.created_at,
+                                )),
                                 is_protected: false,
                                 enabled: true,
                                 has_toggle: false,
@@ -763,7 +639,9 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                             .count();
 
                         ui.set_stat_total_apps(SharedString::from(total.to_string()));
-                        ui.set_stat_total_size(SharedString::from(format_bytes(total_size)));
+                        ui.set_stat_total_size(SharedString::from(present::format_bytes(
+                            total_size,
+                        )));
                         ui.set_stat_store_apps(SharedString::from(store_count.to_string()));
                         ui.set_stat_portable_apps(SharedString::from(portable_count.to_string()));
 
@@ -806,9 +684,14 @@ fn spawn_load(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>, tab:
                                 id: SharedString::from(item.id.clone()),
                                 title: SharedString::from(item.display_name.clone()),
                                 subtitle: SharedString::from(item.path.clone()),
-                                badge: SharedString::from(junk_label(item.kind)),
+                                badge: SharedString::from(present::junk_label(
+                                    &current_lang(),
+                                    item.kind,
+                                )),
                                 size_text: SharedString::from(
-                                    item.size_bytes.map(format_bytes).unwrap_or_default(),
+                                    item.size_bytes
+                                        .map(present::format_bytes)
+                                        .unwrap_or_default(),
                                 ),
                                 date_text: SharedString::default(),
                                 is_protected: item.protected,
@@ -954,7 +837,10 @@ fn register_new_callbacks(ui: &AppWindow, state: Arc<Mutex<AppState>>) {
             if targets.is_empty() {
                 return;
             }
+            BATCH_CANCEL.store(false, Ordering::SeqCst);
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_batch_running(true);
+                ui.set_batch_status(SharedString::from(tr("Hazırlanıyor...")));
                 ui.set_status_text(SharedString::from(tr("İşlem yürütülüyor...")));
             }
             let ui_weak = ui_weak.clone();
@@ -970,44 +856,82 @@ fn register_new_callbacks(ui: &AppWindow, state: Arc<Mutex<AppState>>) {
                     deep_registry_scan: cfg.deep_registry_scan,
                 };
                 let total = targets.len();
+                let ids: Vec<String> = targets.iter().map(|(id, _)| id.clone()).collect();
+                let progress_ui = ui_weak.clone();
+                let batch =
+                    commands::uninstall_batch_sync(ids, options, &BATCH_CANCEL, |progress| {
+                        let source = if progress.done {
+                            "{} / {} tamamlandı: {}"
+                        } else {
+                            "{} / {} kaldırılıyor: {}"
+                        };
+                        let message = trf(
+                            source,
+                            &[
+                                &progress.index.to_string(),
+                                &progress.total.to_string(),
+                                &progress.app_name,
+                            ],
+                        );
+                        let ui_step = progress_ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_step.upgrade() {
+                                ui.set_batch_status(SharedString::from(message));
+                            }
+                        });
+                    });
                 let mut succeeded = 0usize;
                 let mut failed = 0usize;
                 let mut removed: Vec<String> = Vec::new();
-                for (index, (id, name)) in targets.iter().enumerate() {
-                    let message = trf(
-                        "{} / {} kaldırılıyor: {}",
-                        &[&(index + 1).to_string(), &total.to_string(), name],
-                    );
-                    let ui_step = ui_weak.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_step.upgrade() {
-                            ui.set_status_text(SharedString::from(message));
-                        }
-                    });
-                    match commands::uninstall_app_sync(id.clone(), options.clone()) {
-                        Ok(result) if matches!(result.status.as_str(), "success" | "partial") => {
+                if let Ok(results) = &batch {
+                    for result in results.iter() {
+                        if matches!(result.status.as_str(), "success" | "partial") {
                             succeeded += 1;
-                            removed.push(id.clone());
+                            removed.push(result.app_id.clone());
+                        } else {
+                            failed += 1;
                         }
-                        _ => failed += 1,
                     }
                 }
-                let done = trf(
-                    "Toplu kaldırma tamamlandı: {} başarılı, {} hatalı.",
-                    &[&succeeded.to_string(), &failed.to_string()],
-                );
+                let skipped = total.saturating_sub(batch.as_ref().map(Vec::len).unwrap_or(0));
+                let cancelled = BATCH_CANCEL.load(Ordering::SeqCst);
+                let message = match &batch {
+                    Err(error) => trf("Toplu kaldırma başarısız: {}", &[error]),
+                    Ok(_) if cancelled || skipped > 0 => trf(
+                        "Toplu kaldırma iptal edildi: {} başarılı, {} hatalı, {} atlandı.",
+                        &[
+                            &succeeded.to_string(),
+                            &failed.to_string(),
+                            &skipped.to_string(),
+                        ],
+                    ),
+                    Ok(_) => trf(
+                        "Toplu kaldırma tamamlandı: {} başarılı, {} hatalı.",
+                        &[&succeeded.to_string(), &failed.to_string()],
+                    ),
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_weak.upgrade() {
                         let mut st = state.lock().unwrap();
                         st.all_apps.retain(|app| !removed.contains(&app.id));
                         st.all_rows
                             .retain(|row| !removed.iter().any(|id| id == row.id.as_str()));
+                        ui.set_batch_running(false);
+                        ui.set_batch_status(SharedString::default());
                         ui.set_rows(filter_rows(&st.all_rows, &st.query));
                         ui.set_stat_total_apps(SharedString::from(st.all_apps.len().to_string()));
-                        ui.set_status_text(SharedString::from(done));
+                        ui.set_status_text(SharedString::from(message));
                     }
                 });
             });
+        });
+
+        let ui_weak = ui.as_weak();
+        ui.on_batch_cancel(move || {
+            BATCH_CANCEL.store(true, Ordering::SeqCst);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_batch_status(SharedString::from(tr("İptal ediliyor...")));
+            }
         });
     }
 
@@ -1220,8 +1144,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = util::open_url(url.as_str());
     });
 
+    let relaunch_ui = ui.as_weak();
     ui.on_relaunch_elevated(move || {
-        let _ = commands::relaunch_elevated();
+        // UAC cancellation keeps this process alive; say so instead of
+        // pretending the app restarted.
+        match commands::relaunch_elevated() {
+            Ok(true) => {}
+            Ok(false) => {
+                if let Some(ui) = relaunch_ui.upgrade() {
+                    ui.set_status_text(SharedString::from(tr(
+                        "Yönetici izni verilmedi; uygulama yeniden başlatılmadı.",
+                    )));
+                }
+            }
+            Err(error) => {
+                if let Some(ui) = relaunch_ui.upgrade() {
+                    ui.set_status_text(SharedString::from(trf(
+                        "Yönetici olarak yeniden başlatılamadı: {}",
+                        &[&error],
+                    )));
+                }
+            }
+        }
     });
 
     {
@@ -1483,5 +1427,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     register_new_callbacks(&ui, state.clone());
+    // The window is fully built, so the new build has proven it can start. Only
+    // now is it safe to drop the previous executable kept by the updater.
+    updater::cleanup_after_update();
     ui.run()
 }
