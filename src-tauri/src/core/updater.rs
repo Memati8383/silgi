@@ -112,16 +112,15 @@ fn arch_matches(name: &str) -> bool {
 fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
     // The release also contains the CLI; updating to it would replace the GUI
     // with a console binary, so only the app itself is ever a candidate.
-    let candidates = assets.iter().filter(|asset| {
+    // A candidate whose name does not name this architecture is never used:
+    // running an ARM64 build on x64 (or the reverse) fails at launch.
+    assets.iter().find(|asset| {
         let lower = asset.name.to_ascii_lowercase();
         (lower.ends_with(".exe") || lower.ends_with(".zip"))
             && lower.contains("silgi")
             && !lower.contains("cli")
-    });
-    candidates
-        .clone()
-        .find(|asset| arch_matches(&asset.name.to_ascii_lowercase()))
-        .or_else(|| candidates.into_iter().next())
+            && arch_matches(&lower)
+    })
 }
 
 /// Query the latest release. `Ok(None)` means the project has no releases yet
@@ -141,7 +140,7 @@ pub fn check() -> Result<Option<UpdateInfo>, String> {
     }
     let release: Release = response.json().map_err(|error| error.to_string())?;
     let Some(asset) = pick_asset(&release.assets) else {
-        return Ok(None);
+        return Err("Sürümde bu mimariye uygun güncelleme paketi bulunamadı.".into());
     };
     let info = UpdateInfo {
         version: release.tag_name.trim_start_matches(['v', 'V']).to_string(),
@@ -237,7 +236,11 @@ fn find_executable(dir: &Path) -> Option<PathBuf> {
         if preferred.contains(&name.as_str()) {
             return Some(path.to_path_buf());
         }
-        fallback.get_or_insert_with(|| path.to_path_buf());
+        // An archive may contain helper executables; only a Silgi app binary
+        // is an acceptable fallback, never the CLI or a random tool.
+        if name.contains("silgi") && !name.contains("cli") {
+            fallback.get_or_insert_with(|| path.to_path_buf());
+        }
     }
     fallback
 }
@@ -300,9 +303,48 @@ fn prepare_executable(info: &UpdateInfo, bytes: &[u8]) -> Result<PathBuf, String
     if !header.starts_with(b"MZ") {
         return Err("İndirilen dosya geçerli bir Windows çalıştırılabilir dosyası değil.".into());
     }
+    verify_authenticode(&candidate)?;
     let staged = dir.join("silgi-next.exe");
     std::fs::copy(&candidate, &staged).map_err(|error| error.to_string())?;
     Ok(staged)
+}
+
+/// Reject an executable whose Authenticode signature is present but broken.
+/// `NotSigned` is accepted (release builds are not code-signed yet) and
+/// `Valid` is obviously fine; a `HashMismatch` means the bytes changed after
+/// signing, which is exactly the case an update must never install.
+fn verify_authenticode(path: &Path) -> Result<(), String> {
+    let quoted = powershell_quote(&path.to_string_lossy());
+    let script = format!(
+        "$sig = Get-AuthenticodeSignature -LiteralPath {quoted}; \
+         if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotTrusted' -or $sig.Status -eq 'UnknownError') {{ exit 3 }}; exit 0"
+    );
+    let (code, output) = crate::core::util::powershell_code(&script)
+        .map_err(|error| format!("İmza doğrulanamadı: {error}"))?;
+    if code != 0 {
+        return Err(format!(
+            "İndirilen dosyanın imzası geçersiz: {}",
+            output.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Remove the backup left by the previous self-update. Called once at startup:
+/// the old executable can only be deleted after the new one is known to run.
+pub fn cleanup_after_update() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut backup = exe.as_os_str().to_os_string();
+    backup.push(".old");
+    let backup = PathBuf::from(backup);
+    if backup.is_file() {
+        let _ = std::fs::remove_file(&backup);
+    }
+    // The helper leaves the downloaded archive and the staged executable
+    // behind; they are only useful until this process has started.
+    let _ = std::fs::remove_dir_all(updates_dir());
 }
 
 fn write_helper() -> Result<PathBuf, String> {
@@ -327,7 +369,8 @@ try {
     throw
 }
 Start-Sleep -Seconds 1
-Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+# The backup is intentionally kept: if the new build fails to start, the user
+# still has a working executable. Silgi deletes it on its next successful run.
 Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
 "#;
     std::fs::write(&path, script).map_err(|error| error.to_string())?;
@@ -419,17 +462,33 @@ mod tests {
     }
 
     #[test]
-    fn asset_selection_accepts_short_architecture_names() {
+    fn asset_selection_never_falls_back_to_another_architecture() {
         let assets = vec![Asset {
             name: "Silgi-x64.exe".into(),
             browser_download_url: "x".into(),
             size: 1,
             digest: None,
         }];
-        // On x64 the alias has to match; on ARM64 it is still the only
-        // candidate, so the fallback keeps updates possible.
-        let picked = pick_asset(&assets).expect("single candidate");
-        assert_eq!(picked.name, "Silgi-x64.exe");
+        if cfg!(target_arch = "aarch64") {
+            assert!(pick_asset(&assets).is_none());
+        } else {
+            assert_eq!(
+                pick_asset(&assets).expect("x64 asset").name,
+                "Silgi-x64.exe"
+            );
+        }
+
+        let foreign = vec![Asset {
+            name: if cfg!(target_arch = "aarch64") {
+                "Silgi-x64.exe".into()
+            } else {
+                "Silgi-arm64.exe".into()
+            },
+            browser_download_url: "x".into(),
+            size: 1,
+            digest: None,
+        }];
+        assert!(pick_asset(&foreign).is_none());
     }
 
     #[test]
